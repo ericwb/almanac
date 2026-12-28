@@ -1,0 +1,301 @@
+import AlmanacCore
+import AppKit
+import EventKit
+import Observation
+
+struct CalendarInfo: Identifiable, Hashable {
+    let id: String, title: String, account: String
+    let color: NSColor
+    let writable: Bool
+}
+
+struct CalEvent: Identifiable, Equatable {
+    let id: String
+    var title: String
+    var start: Date, end: Date
+    var isAllDay: Bool
+    var calendarID: String
+    var color: NSColor
+    var editable: Bool
+    var location = "", notes = ""
+    var url: URL?
+    var attendees: [String] = []
+    var ek: EKEvent?
+
+    var repeats: Bool { ek?.hasRecurrenceRules ?? false }
+    /// All-day events, and timed ones of a day or more, are drawn as bars.
+    var isBar: Bool { isAllDay || end.timeIntervalSince(start) >= 86_400 }
+    /// The last moment that belongs to the event (ends are exclusive).
+    var lastInstant: Date { max(start, end.addingTimeInterval(-1)) }
+
+    static func order(_ a: CalEvent, _ b: CalEvent) -> Bool {
+        if a.isBar != b.isBar { return a.isBar }
+        if a.start != b.start { return a.start < b.start }
+        if a.end != b.end { return a.end > b.end }
+        return (a.title, a.id) < (b.title, b.id)
+    }
+}
+
+/// The editable fields of an event, for both new and existing events.
+struct EventDraft: Identifiable {
+    enum Repeat: String, CaseIterable, Identifiable {
+        case never = "Never", daily = "Every Day", weekly = "Every Week", biweekly = "Every 2 Weeks"
+        case monthly = "Every Month", yearly = "Every Year", custom = "Custom"
+        var id: Self { self }
+    }
+    /// Seconds before the start; `.custom` keeps whatever alerts the event has.
+    enum Alert: Hashable { case none, before(TimeInterval), custom }
+
+    let id = UUID()
+    var existing: CalEvent?
+    var title = "", location = "", notes = "", url = ""
+    var isAllDay = false
+    var start: Date, end: Date       // for all-day events `end` is the last day, inclusive
+    var calendarID: String
+    var recurrence = Repeat.never, alert = Alert.none
+    fileprivate(set) var originalRecurrence = Repeat.never, originalAlert = Alert.none
+
+    init(start: Date, end: Date, isAllDay: Bool, calendarID: String) {
+        self.start = start; self.end = end; self.isAllDay = isAllDay; self.calendarID = calendarID
+    }
+
+    init(_ e: CalEvent) {
+        existing = e
+        title = e.title; location = e.location; notes = e.notes
+        url = e.url?.absoluteString ?? ""
+        isAllDay = e.isAllDay
+        start = e.start
+        end = e.isAllDay ? e.lastInstant : e.end
+        calendarID = e.calendarID
+        if let rules = e.ek?.recurrenceRules, let r = rules.first {
+            let simple = rules.count == 1 && r.recurrenceEnd == nil && (r.daysOfTheWeek?.count ?? 0) <= 1
+                && (r.daysOfTheMonth?.count ?? 0) <= 1 && (r.monthsOfTheYear?.count ?? 0) <= 1
+                && r.setPositions == nil && r.weeksOfTheYear == nil && r.daysOfTheYear == nil
+                && r.daysOfTheWeek?.first.map { $0.weekNumber == 0 } ?? true
+            switch (simple, r.frequency, r.interval) {
+            case (true, .daily, 1): recurrence = .daily
+            case (true, .weekly, 1): recurrence = .weekly
+            case (true, .weekly, 2): recurrence = .biweekly
+            case (true, .monthly, 1): recurrence = .monthly
+            case (true, .yearly, 1): recurrence = .yearly
+            default: recurrence = .custom
+            }
+        }
+        if let alarms = e.ek?.alarms, let a = alarms.first {
+            let known: [TimeInterval] = [0, 300, 900, 1800, 3600, 86_400]
+            alert = alarms.count == 1 && a.absoluteDate == nil && a.structuredLocation == nil && known.contains(-a.relativeOffset)
+                ? .before(-a.relativeOffset) : .custom
+        }
+        originalRecurrence = recurrence; originalAlert = alert
+    }
+}
+
+@MainActor @Observable
+final class EventStore {
+    enum Access { case unknown, granted, denied }
+
+    private(set) var access = Access.unknown
+    private(set) var calendars: [CalendarInfo] = []
+    private(set) var events: [CalEvent] = []
+    /// Bumped whenever the underlying database changes.
+    private(set) var revision = 0
+    var hidden: Set<String> {
+        didSet { UserDefaults.standard.set(Array(hidden), forKey: "hiddenCalendars") }
+    }
+    var errorMessage: String?
+
+    let isDemo: Bool
+    private let ek = EKEventStore()
+    private var loaded: DateInterval?
+    private var demoEvents: [CalEvent] = []
+    @ObservationIgnored private var observer: NSObjectProtocol?
+
+    init(demo: Bool) {
+        isDemo = demo
+        hidden = demo ? [] : Set(UserDefaults.standard.stringArray(forKey: "hiddenCalendars") ?? [])
+        if demo {
+            (calendars, demoEvents) = DemoData.make()
+            access = .granted
+        }
+    }
+
+    func start() async {
+        guard !isDemo, observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(
+            forName: .EKEventStoreChanged, object: ek, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.reload() } }
+        do {
+            access = try await ek.requestFullAccessToEvents() ? .granted : .denied
+        } catch {
+            access = .denied
+        }
+        reload()
+    }
+
+    var visibleEvents: [CalEvent] { events.filter { !hidden.contains($0.calendarID) } }
+    var writableCalendars: [CalendarInfo] { calendars.filter(\.writable) }
+
+    var defaultCalendarID: String? {
+        if let id = ek.defaultCalendarForNewEvents?.calendarIdentifier, !isDemo,
+           writableCalendars.contains(where: { $0.id == id }) { return id }
+        return writableCalendars.first?.id
+    }
+
+    /// Makes sure events for `range` are in memory, with room to scroll either side.
+    func load(_ range: DateInterval) {
+        if let loaded, loaded.start <= range.start, loaded.end >= range.end { return }
+        let pad: TimeInterval = 60 * 86_400
+        loaded = DateInterval(start: range.start - pad, end: range.end + pad)
+        fetch()
+    }
+
+    private func reload() {
+        guard access == .granted else { return }
+        if !isDemo {
+            calendars = ek.calendars(for: .event)
+                .map { CalendarInfo(id: $0.calendarIdentifier, title: $0.title, account: $0.source?.title ?? "Other",
+                                    color: $0.color, writable: $0.allowsContentModifications) }
+                .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        }
+        fetch()
+        revision += 1
+    }
+
+    private func fetch() {
+        guard access == .granted, let loaded else { return }
+        events = query(loaded).sorted(by: CalEvent.order)
+    }
+
+    private func query(_ r: DateInterval) -> [CalEvent] {
+        if isDemo { return demoEvents.filter { $0.start < r.end && $0.end > r.start } }
+        let p = ek.predicateForEvents(withStart: r.start, end: r.end, calendars: nil)
+        return ek.events(matching: p).map(Self.convert)
+    }
+
+    /// Text search over a year either side of `date`.
+    func search(_ text: String, around date: Date) -> [CalEvent] {
+        let words = text.split(separator: " ").map(String.init)
+        guard !words.isEmpty, access == .granted else { return [] }
+        let year: TimeInterval = 366 * 86_400
+        return query(DateInterval(start: date - year, end: date + year))
+            .filter { e in
+                !hidden.contains(e.calendarID) && words.allSatisfy { w in
+                    [e.title, e.location, e.notes].contains { $0.localizedStandardContains(w) }
+                }
+            }
+            .sorted { $0.start < $1.start }
+    }
+
+    private static func convert(_ e: EKEvent) -> CalEvent {
+        CalEvent(id: "\(e.calendarItemIdentifier)@\(e.startDate.timeIntervalSince1970)",
+                 title: e.title?.isEmpty == false ? e.title : "New Event",
+                 start: e.startDate, end: max(e.startDate, e.endDate), isAllDay: e.isAllDay,
+                 calendarID: e.calendar?.calendarIdentifier ?? "", color: e.calendar?.color ?? .systemBlue,
+                 editable: e.calendar?.allowsContentModifications ?? false,
+                 location: e.location ?? "", notes: e.notes ?? "", url: e.url,
+                 attendees: (e.attendees ?? []).compactMap(\.name), ek: e)
+    }
+
+    // MARK: Changes
+
+    @discardableResult
+    func save(_ d: EventDraft, span: EKSpan) -> Bool {
+        let cal = Calendar.current
+        var start = d.start, end = d.end
+        if d.isAllDay {
+            start = cal.startOfDay(for: start)
+            // EventKit all-day ends are inclusive: any moment of the last day.
+            end = cal.adding(days: 1, to: cal.startOfDay(for: max(d.start, d.end))).addingTimeInterval(-1)
+        }
+        end = max(start, end)
+        let title = d.title.trimmingCharacters(in: .whitespaces)
+        let url = d.url.isEmpty ? nil : URL(string: d.url)
+
+        if isDemo {
+            guard let c = calendars.first(where: { $0.id == d.calendarID }) else { return false }
+            var e = CalEvent(id: d.existing?.id ?? UUID().uuidString, title: title.isEmpty ? "New Event" : title,
+                             start: start, end: end, isAllDay: d.isAllDay, calendarID: c.id, color: c.color, editable: true)
+            e.location = d.location; e.notes = d.notes; e.url = url
+            demoEvents.removeAll { $0.id == e.id }
+            demoEvents.append(e)
+            fetch()
+            return true
+        }
+
+        let e = d.existing?.ek ?? EKEvent(eventStore: ek)
+        e.title = title.isEmpty ? "New Event" : title
+        e.isAllDay = d.isAllDay
+        e.startDate = start; e.endDate = end
+        if (e.location ?? "") != d.location { e.location = d.location }
+        if (e.notes ?? "") != d.notes { e.notes = d.notes }
+        if e.url != url { e.url = url }
+        if e.calendar?.calendarIdentifier != d.calendarID { e.calendar = ek.calendar(withIdentifier: d.calendarID) }
+        // Only touch rules and alerts the user changed, so custom ones survive.
+        if d.recurrence != d.originalRecurrence, d.recurrence != .custom {
+            let rule: EKRecurrenceRule? = switch d.recurrence {
+            case .daily: .init(recurrenceWith: .daily, interval: 1, end: nil)
+            case .weekly: .init(recurrenceWith: .weekly, interval: 1, end: nil)
+            case .biweekly: .init(recurrenceWith: .weekly, interval: 2, end: nil)
+            case .monthly: .init(recurrenceWith: .monthly, interval: 1, end: nil)
+            case .yearly: .init(recurrenceWith: .yearly, interval: 1, end: nil)
+            case .never, .custom: nil
+            }
+            e.recurrenceRules = rule.map { [$0] }
+        }
+        if d.alert != d.originalAlert {
+            switch d.alert {
+            case .none: e.alarms = nil
+            case .before(let s): e.alarms = [EKAlarm(relativeOffset: -s)]
+            case .custom: break
+            }
+        }
+        return commit(e) { try ek.save(e, span: span, commit: true) }
+    }
+
+    @discardableResult
+    func move(_ event: CalEvent, start: Date, end: Date, span: EKSpan, undo: UndoManager?) -> Bool {
+        let ok: Bool
+        if let e = event.ek {
+            e.startDate = start
+            e.endDate = event.isAllDay ? end.addingTimeInterval(-1) : end
+            ok = commit(e) { try ek.save(e, span: span, commit: true) }
+        } else {
+            guard let i = demoEvents.firstIndex(where: { $0.id == event.id }) else { return false }
+            demoEvents[i].start = start; demoEvents[i].end = end
+            fetch()
+            ok = true
+        }
+        if ok, span == .thisEvent {
+            undo?.registerUndo(withTarget: self) { store in
+                MainActor.assumeIsolated {
+                    _ = store.move(event, start: event.start, end: event.end, span: span, undo: nil)
+                }
+            }
+            undo?.setActionName("Move Event")
+        }
+        return ok
+    }
+
+    func delete(_ event: CalEvent, span: EKSpan) {
+        if let e = event.ek {
+            commit(e) { try ek.remove(e, span: span, commit: true) }
+        } else {
+            demoEvents.removeAll { $0.id == event.id }
+            fetch()
+        }
+    }
+
+    @discardableResult
+    private func commit(_ e: EKEvent, _ work: () throws -> Void) -> Bool {
+        do {
+            try work()
+            reload()
+            return true
+        } catch {
+            e.rollback()
+            errorMessage = error.localizedDescription
+            reload()
+            return false
+        }
+    }
+}

@@ -1,0 +1,128 @@
+import XCTest
+@testable import AlmanacCore
+
+final class DateGridTests: XCTestCase {
+    var cal: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        c.firstWeekday = 1
+        return c
+    }()
+    func d(_ y: Int, _ m: Int, _ day: Int, _ h: Int = 0, _ min: Int = 0) -> Date {
+        cal.date(from: DateComponents(year: y, month: m, day: day, hour: h, minute: min))!
+    }
+
+    func testStartOfWeekRespectsFirstWeekday() {
+        XCTAssertEqual(cal.startOfWeek(for: d(2026, 12, 30, 15)), d(2026, 12, 27))
+        cal.firstWeekday = 2
+        XCTAssertEqual(cal.startOfWeek(for: d(2026, 12, 27)), d(2026, 12, 21))
+    }
+
+    func testShiftKeepsWallClockAcrossDST() {
+        // US clocks go forward on 14 March 2027.
+        XCTAssertEqual(cal.shift(d(2027, 3, 13, 9), days: 1, minutes: 0), d(2027, 3, 14, 9))
+        XCTAssertEqual(cal.shift(d(2027, 1, 1, 23, 30), days: 0, minutes: 60), d(2027, 1, 2, 0, 30))
+        XCTAssertEqual(cal.shift(d(2027, 1, 2, 0, 15), days: 0, minutes: -30), d(2027, 1, 1, 23, 45))
+    }
+
+    func testDayKey() {
+        XCTAssertEqual(DayKey("2026-02-03T07:18")?.iso, "2026-02-03")
+        XCTAssertNil(DayKey("nope"))
+        XCTAssertLessThan(DayKey("2026-12-31")!, DayKey("2027-01-01")!)
+        XCTAssertEqual(DayKey("2027-12-31")!.ordinal, 366)
+    }
+}
+
+final class LayoutTests: XCTestCase {
+    typealias C = ColumnLayout.Item
+    typealias L = LaneLayout.Item
+
+    func testOverlapsSitSideBySideAndWiden() {
+        let r = ColumnLayout.layout([
+            C(id: "a", start: 540, end: 660), C(id: "b", start: 540, end: 600),
+            C(id: "c", start: 570, end: 600), C(id: "d", start: 610, end: 650),
+            C(id: "solo", start: 700, end: 760),
+        ])
+        XCTAssertEqual(r["a"], .init(column: 0, span: 1, columns: 3))
+        XCTAssertEqual(r["b"], .init(column: 1, span: 1, columns: 3))
+        XCTAssertEqual(r["c"], .init(column: 2, span: 1, columns: 3))
+        XCTAssertEqual(r["d"], .init(column: 1, span: 2, columns: 3))
+        XCTAssertEqual(r["solo"], .init(column: 0, span: 1, columns: 1))
+    }
+
+    func testBackToBackDoesNotOverlap() {
+        let r = ColumnLayout.layout([C(id: "a", start: 540, end: 600), C(id: "b", start: 600, end: 660)])
+        XCTAssertEqual(r["a"]?.columns, 1)
+        XCTAssertEqual(r["b"]?.columns, 1)
+    }
+
+    func testLanesClipToWeek() {
+        let r = LaneLayout.layout([L(id: "trip", first: -2, last: 1), L(id: "x", first: 1, last: 1),
+                                   L(id: "long", first: 5, last: 9), L(id: "gone", first: 8, last: 9)])
+        XCTAssertEqual(r.segments.count, 3)
+        XCTAssertEqual(r.segments[0], .init(id: "trip", first: 0, last: 1, lane: 0, continuesBefore: true, continuesAfter: false))
+        XCTAssertEqual(r.segments[1].lane, 1)
+        XCTAssertTrue(r.segments[2].continuesAfter)
+    }
+
+    func testOverflowAccountsForEveryEvent() {
+        let items = [L(id: "bar1", first: 0, last: 3), L(id: "bar2", first: 0, last: 1),
+                     L(id: "a", first: 0, last: 0), L(id: "b", first: 0, last: 0), L(id: "c", first: 3, last: 3)]
+        let r = LaneLayout.layout(items, capacity: 2)
+        for col in 0..<7 {
+            let shown = r.segments.filter { $0.first <= col && col <= $0.last }.count
+            let total = items.filter { $0.first <= col && col <= $0.last }.count
+            XCTAssertEqual(shown + r.hidden[col], total, "column \(col)")
+            XCTAssertLessThanOrEqual(shown + (r.hidden[col] > 0 ? 1 : 0), 2)
+        }
+    }
+}
+
+final class WeatherTests: XCTestCase {
+    func testParseSkipsNullsAndMarksSource() throws {
+        let json = """
+        {"daily":{"time":["2026-12-26","2026-12-27","2026-12-28"],"weather_code":[3,63,null],
+        "temperature_2m_max":[7.5,8.3,null],"temperature_2m_min":[-0.3,0.7,null],
+        "precipitation_probability_max":[0,80,20],"sunrise":["2026-12-26T07:18","2026-12-27T07:18","2026-12-28T07:19"],
+        "sunset":["2026-12-26T16:34","2026-12-27T16:35","2026-12-28T16:36"]},
+        "hourly":{"time":["2026-12-27T00:00","2026-12-27T01:00"],"temperature_2m":[1.0,null],
+        "weather_code":[0,0],"precipitation_probability":[5,5],"is_day":[0,0]}}
+        """
+        let p = try OpenMeteo.parse(Data(json.utf8), today: DayKey("2026-12-27")!)
+        XCTAssertEqual(p.days.count, 2)
+        XCTAssertEqual(p.days[DayKey("2026-12-26")!]?.source, .observed)
+        XCTAssertNil(p.days[DayKey("2026-12-26")!]?.precipitationChance)
+        let today = try XCTUnwrap(p.days[DayKey("2026-12-27")!])
+        XCTAssertEqual(today.source, .forecast)
+        XCTAssertEqual(today.condition, .rain)
+        XCTAssertEqual(today.precipitationChance, 80)
+        XCTAssertEqual(today.sunset, "16:35")
+        XCTAssertEqual(p.hours[DayKey("2026-12-27")!]?.count, 1)
+        XCTAssertEqual(p.hours[DayKey("2026-12-27")!]?.first?.isDay, false)
+    }
+
+    func testArchiveResponseWithoutOptionalFields() throws {
+        let json = #"{"daily":{"time":["2020-02-29"],"weather_code":[75],"temperature_2m_max":[1],"temperature_2m_min":[-4]}}"#
+        let p = try OpenMeteo.parse(Data(json.utf8), today: DayKey("2026-12-27")!)
+        XCTAssertEqual(p.days[DayKey("2020-02-29")!]?.condition, .snow)
+    }
+
+    func testClimatologyAveragesAcrossYearEnd() {
+        var h: [DayKey: DayWeather] = [:]
+        for y in 2021...2025 {
+            for d in 25...31 { h[DayKey(year: y, month: 12, day: d)] = .init(condition: .rain, high: 10, low: 0, source: .observed) }
+            for d in 1...7 { h[DayKey(year: y, month: 1, day: d)] = .init(condition: .clear, high: 20, low: 10, source: .observed) }
+        }
+        let c = Climatology(history: h)
+        let nye = c.typical(for: DayKey("2027-12-31")!)!
+        XCTAssertEqual(nye.source, .typical)
+        XCTAssertGreaterThan(nye.high, 10); XCTAssertLessThan(nye.high, 20)
+        XCTAssertEqual(nye.condition, .rain)
+        XCTAssertNil(c.typical(for: DayKey("2027-07-01")!))
+    }
+
+    func testUnits() {
+        XCTAssertEqual(TemperatureUnit.fahrenheit.format(0), "32°")
+        XCTAssertEqual(TemperatureUnit.celsius.format(-0.3), "0°")
+    }
+}

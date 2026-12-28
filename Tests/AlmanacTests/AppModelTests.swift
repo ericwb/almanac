@@ -1,0 +1,99 @@
+import SwiftUI
+import XCTest
+@testable import Almanac
+
+/// Drives the app model against the in-memory sample calendars.
+@MainActor
+final class AppModelTests: XCTestCase {
+    private var model: AppModel!
+    private let cal = Calendar.current
+
+    override func setUp() async throws { model = AppModel(demo: true) }
+
+    private func event(_ title: String) throws -> CalEvent {
+        try XCTUnwrap(model.events.events.first { $0.title == title })
+    }
+
+    func testMoveAndUndo() throws {
+        let e = try event("School play"), undo = UndoManager()
+        model.move(e, days: 1, startMinutes: 30, endMinutes: 30, undo: undo)
+        let moved = try event("School play")
+        XCTAssertEqual(moved.start, cal.shift(e.start, days: 1, minutes: 30))
+        XCTAssertEqual(moved.end.timeIntervalSince(moved.start), e.end.timeIntervalSince(e.start))
+        undo.undo()
+        XCTAssertEqual(try event("School play").start, e.start)
+    }
+
+    func testResizeCannotInvert() throws {
+        let e = try event("School play")
+        model.move(e, days: 0, startMinutes: 0, endMinutes: 30, undo: nil)
+        XCTAssertEqual(try event("School play").end, e.end.addingTimeInterval(1800))
+        model.move(try event("School play"), days: 0, startMinutes: 0, endMinutes: -600, undo: nil)
+        XCTAssertEqual(try event("School play").end, e.end.addingTimeInterval(1800))
+    }
+
+    func testReadOnlyEventsDoNotMove() throws {
+        let e = try event("Christmas Day")
+        model.move(e, days: 1, startMinutes: 0, endMinutes: 0, undo: nil)
+        XCTAssertEqual(try event("Christmas Day").start, e.start)
+    }
+
+    func testCreateEditDelete() throws {
+        model.newEvent(on: model.date)
+        var d = try XCTUnwrap(model.draft)
+        d.title = "Picnic"
+        model.save(d)
+        var e = try event("Picnic")
+        XCTAssertTrue(cal.isDate(e.start, inSameDayAs: model.date))
+
+        // Turning it into a two-day all-day event covers both days, and survives a second edit unchanged.
+        d = EventDraft(e)
+        d.isAllDay = true
+        d.end = cal.adding(days: 1, to: d.start)
+        model.save(d)
+        for _ in 0..<2 {
+            e = try event("Picnic")
+            XCTAssertEqual(cal.days(from: e.start, to: e.lastInstant), 1)
+            model.save(EventDraft(e))
+        }
+
+        model.delete(try event("Picnic"))
+        XCTAssertTrue(model.events.events.contains { $0.title == "Picnic" }, "nothing is deleted before confirmation")
+        try XCTUnwrap(model.pendingChange).apply(.thisEvent)
+        XCTAssertFalse(model.events.events.contains { $0.title == "Picnic" })
+    }
+
+    func testMonthScrollingUpdatesTitleMonth() {
+        model.mode = .month
+        let start = model.date
+        model.scrollMonth(weeks: 5)
+        XCTAssertFalse(cal.isDate(model.date, equalTo: start, toGranularity: .month))
+        model.scrollMonth(weeks: -5)
+        XCTAssertTrue(cal.isDate(model.date, equalTo: start, toGranularity: .month))
+        model.step(1)
+        XCTAssertEqual(cal.component(.day, from: model.date), 1)
+    }
+
+    func testSearch() {
+        XCTAssertFalse(model.events.search("dentist", around: .now).isEmpty)
+        XCTAssertTrue(model.events.search("zebra", around: .now).isEmpty)
+    }
+
+    /// Set SNAPSHOT_DIR to write pictures of the popover and editor.
+    func testRenderEventPanels() async throws {
+        let e = try event("Yoga")
+        for (name, view) in [("Details", AnyView(EventDetails(event: e))), ("Editor", AnyView(EventEditor(draft: EventDraft(e))))] {
+            let host = NSHostingView(rootView: view.environment(model!).background(Color(nsColor: .windowBackgroundColor)))
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView = host
+            try await Task.sleep(for: .milliseconds(300))
+            host.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(host.bounds.height, 100)
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            if let dir = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] {
+                try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+            }
+        }
+    }
+}

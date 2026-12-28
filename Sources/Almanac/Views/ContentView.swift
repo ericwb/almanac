@@ -1,0 +1,132 @@
+import AlmanacCore
+import EventKit
+import SwiftUI
+
+struct ContentView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        @Bindable var events = model.events
+        NavigationSplitView {
+            SidebarView().navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 300)
+        } detail: {
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    HeaderView()
+                    switch model.mode {
+                    case .day: DayView()
+                    case .week: WeekView(days: Calendar.current.week(startingAt: Calendar.current.startOfWeek(for: model.date)))
+                    case .month: MonthView()
+                    case .year: YearView()
+                    }
+                }
+                if !model.searchText.isEmpty {
+                    Divider()
+                    SearchResults().frame(width: 260)
+                }
+            }
+            .background(Color(nsColor: .textBackgroundColor))
+        }
+        .navigationTitle("Almanac")
+        .toolbar(removing: .title)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button("New Event", systemImage: "plus") { model.newEvent() }
+                    .disabled(model.events.writableCalendars.isEmpty)
+                    .help("Create a new event")
+            }
+            ToolbarItem(placement: .principal) {
+                Picker("View", selection: $model.mode) {
+                    ForEach(ViewMode.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 280)
+            }
+        }
+        .searchable(text: $model.searchText, placement: .toolbar)
+        .onChange(of: model.mode) { model.modeChanged() }
+        .sheet(item: $model.draft) { EventEditor(draft: $0) }
+        .sheet(isPresented: $model.showsPlacePicker) { PlacePicker() }
+        .confirmationDialog(model.pendingChange?.title ?? "",
+                            isPresented: Binding { model.pendingChange != nil } set: { if !$0 { model.pendingChange = nil } },
+                            presenting: model.pendingChange) { change in
+            let role: ButtonRole? = change.isDelete ? .destructive : nil
+            if change.repeats {
+                Button(change.isDelete ? "Delete Only This Event" : "Change Only This Event", role: role) { change.apply(.thisEvent) }
+                Button(change.isDelete ? "Delete All Future Events" : "Change All Future Events", role: role) { change.apply(.futureEvents) }
+            } else {
+                Button("Delete", role: role) { change.apply(.thisEvent) }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("The change couldn’t be saved", isPresented: Binding { events.errorMessage != nil } set: { if !$0 { events.errorMessage = nil } }) {
+            Button("OK") {}
+        } message: { Text(events.errorMessage ?? "") }
+    }
+}
+
+/// "December 2026" with the Today stepper, as in Calendar.
+struct HeaderView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            title.font(.system(size: 28))
+                .lineLimit(1)
+            Spacer()
+            WeatherStatus()
+            HStack(spacing: 4) {
+                Button("Previous", systemImage: "chevron.left") { model.step(-1) }
+                Button("Today") { model.go(to: .now) }
+                Button("Next", systemImage: "chevron.right") { model.step(1) }
+            }
+            .labelStyle(.iconOnly)
+            .controlSize(.regular)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+    }
+
+    private var title: Text {
+        let d = model.mode == .week ? Calendar.current.adding(days: 3, to: Calendar.current.startOfWeek(for: model.date)) : model.date
+        let year = Text(d, format: .dateTime.year())
+        switch model.mode {
+        case .year: return year.bold()
+        case .day: return Text(d, format: .dateTime.month(.wide).day().year()).bold()
+        default: return Text(d, format: .dateTime.month(.wide)).bold() + Text(" ") + year
+        }
+    }
+}
+
+struct SearchResults: View {
+    @Environment(AppModel.self) private var model
+    @State private var results: [CalEvent] = []
+    @State private var searched = false
+
+    var body: some View {
+        List(results) { e in
+            Button { model.go(to: e.start) } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    RoundedRectangle(cornerRadius: 2).fill(Color(nsColor: e.color)).frame(width: 4)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(e.title).fontWeight(.medium).lineLimit(2)
+                        Text(e.start, format: e.isAllDay ? .dateTime.weekday().month().day().year()
+                             : .dateTime.weekday().month().day().year().hour().minute())
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .overlay { if searched, results.isEmpty { ContentUnavailableView.search(text: model.searchText) } }
+        .task(id: "\(model.searchText)|\(model.events.revision)") {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            results = model.events.search(model.searchText, around: .now)
+            searched = true
+        }
+    }
+}
