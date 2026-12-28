@@ -32,15 +32,18 @@ final class AppModel {
     /// A change to a repeating event waiting for "only this" or "all future".
     var pendingChange: PendingChange?
     var searchText = ""
+    var isSearching = false
     var showsPlacePicker = false
 
     struct PendingChange {
         let title: String
+        var message: String?
         var isDelete = false
         var repeats = true
         let apply: (EKSpan) -> Void
     }
 
+    @ObservationIgnored private var finishedDraft: EventDraft?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var dayObserver: DayObserver?
 
@@ -126,6 +129,13 @@ final class AppModel {
 
     func modeChanged() { selection = nil; loadEvents() }
 
+    func startSearch() { isSearching = true }
+
+    func endSearch() {
+        searchText = ""
+        isSearching = false
+    }
+
     // MARK: Editing
 
     func newEvent(on day: Date? = nil) {
@@ -143,14 +153,34 @@ final class AppModel {
         draft = EventDraft(start: start, end: end, isAllDay: allDay, calendarID: id)
     }
 
+    /// The editor hands over its draft here and closes. Saving waits for the sheet to be
+    /// gone, because a confirmation can't appear on top of a sheet that is closing.
+    func finish(_ d: EventDraft) {
+        finishedDraft = d
+        draft = nil
+    }
+
+    func editorClosed() {
+        guard let d = finishedDraft else { return }
+        finishedDraft = nil
+        save(d)
+    }
+
     func save(_ d: EventDraft) {
-        guard let e = d.existing, e.repeats else { events.save(d, span: .thisEvent); return }
-        pendingChange = PendingChange(title: "“\(e.title)” is a repeating event") { [events] in events.save(d, span: $0) }
+        guard let e = d.existing else { events.save(d, span: .thisEvent); return }
+        change(e) { [events] in events.save(d, span: $0) }
     }
 
     func delete(_ e: CalEvent) {
         selection = nil
-        pendingChange = PendingChange(title: "Delete “\(e.title)”?", isDelete: true, repeats: e.repeats) { [events] in events.delete(e, span: $0) }
+        let warning: String? = switch e.guests {
+        case .none: nil
+        case .invitedByMe: "Other people are invited. They may be told it’s cancelled."
+        case .invitedByOther: "You were invited to this event. Deleting it may decline the invitation."
+        }
+        pendingChange = PendingChange(title: "Delete “\(e.title)”?", message: warning, isDelete: true, repeats: e.repeats) { [events] in
+            events.delete(e, span: $0)
+        }
     }
 
     func move(_ e: CalEvent, days: Int, startMinutes: Int, endMinutes: Int, undo: UndoManager?) {
@@ -158,12 +188,18 @@ final class AppModel {
         let start = cal.shift(e.start, days: days, minutes: startMinutes)
         let end = cal.shift(e.end, days: days, minutes: endMinutes)
         guard e.editable, end > start, start != e.start || end != e.end else { return }
-        if e.repeats {
-            pendingChange = PendingChange(title: "“\(e.title)” is a repeating event") { [events] in
-                events.move(e, start: start, end: end, span: $0, undo: undo)
-            }
-        } else {
-            events.move(e, start: start, end: end, span: .thisEvent, undo: undo)
+        change(e) { [events] in events.move(e, start: start, end: end, span: $0, undo: undo) }
+    }
+
+    /// Applies a change at once, unless it repeats or has guests and so needs confirming.
+    private func change(_ e: CalEvent, apply: @escaping (EKSpan) -> Void) {
+        guard e.repeats || e.guests != .none else { apply(.thisEvent); return }
+        let warning: String? = switch e.guests {
+        case .none: nil
+        case .invitedByMe: "Other people are invited. They may be sent an update."
+        case .invitedByOther: "Someone else organized this event. Your change may not be kept, and other people may be told about it."
         }
+        pendingChange = PendingChange(title: e.repeats ? "“\(e.title)” is a repeating event" : "Change “\(e.title)”?",
+                                      message: warning, repeats: e.repeats, apply: apply)
     }
 }

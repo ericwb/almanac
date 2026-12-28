@@ -74,6 +74,36 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(cal.component(.day, from: model.date), 1)
     }
 
+    func testChangesToEventsWithGuestsNeedConfirming() throws {
+        let mine = try event("Planning")
+        model.move(mine, days: 1, startMinutes: 0, endMinutes: 0, undo: nil)
+        XCTAssertEqual(try event("Planning").start, mine.start, "nothing moves before confirmation")
+        let pending = try XCTUnwrap(model.pendingChange)
+        XCTAssertFalse(pending.isDelete)
+        XCTAssertNotNil(pending.message)
+        pending.apply(.thisEvent)
+        XCTAssertTrue(model.events.events.contains { $0.id == mine.id && $0.start == cal.shift(mine.start, days: 1, minutes: 0) })
+        XCTAssertEqual(model.events.events.first { $0.id == mine.id }?.guests, .invitedByMe)
+
+        model.delete(try event("Design review"))
+        XCTAssertTrue(try XCTUnwrap(model.pendingChange?.message).contains("decline"))
+        model.delete(try event("Dentist"))
+        XCTAssertNil(try XCTUnwrap(model.pendingChange).message, "no guests, no warning")
+    }
+
+    func testEditorSavesOnlyAfterItCloses() throws {
+        var d = EventDraft(try event("Dentist"))
+        d.title = "Dentist, moved"
+        model.finish(d)
+        XCTAssertNil(model.draft)
+        XCTAssertFalse(model.events.events.contains { $0.title == d.title })
+        model.editorClosed()
+        XCTAssertTrue(model.events.events.contains { $0.title == d.title })
+        model.pendingChange = nil
+        model.editorClosed()      // cancelling a later edit must not save again
+        XCTAssertNil(model.pendingChange)
+    }
+
     func testEventIcons() throws {
         XCTAssertEqual(try event("Christmas Day").symbol, "star.circle.fill")
         XCTAssertEqual(try event("Sam’s Birthday").symbol, "gift.circle.fill")
@@ -81,6 +111,14 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(try event("Dentist").symbol)
         XCTAssertTrue(CalEvent.isHolidayCalendar(title: "Holidays in United States", writable: false))
         XCTAssertFalse(CalEvent.isHolidayCalendar(title: "Holiday plans", writable: true))
+    }
+
+    func testEndingSearchClearsAndCollapses() {
+        model.isSearching = true
+        model.searchText = "dentist"
+        model.endSearch()
+        XCTAssertFalse(model.isSearching)
+        XCTAssertEqual(model.searchText, "")
     }
 
     func testSearch() {

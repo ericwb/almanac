@@ -39,6 +39,13 @@ enum DemoData {
             if w == 0 { add("Lunch", "home", 2, 720, 780); add("Focus time", "work", 2, 840, 960); add("School play", "family", 2, 1080, 1170) }
         }
         allDay("Sam’s Birthday", "birthdays", cal.adding(days: 3, to: week), kind: .birthday)
+        for i in out.indices {
+            switch out[i].title {
+            case "Planning": out[i].guests = .invitedByMe; out[i].attendees = ["Sam", "Alex"]
+            case "Design review": out[i].guests = .invitedByOther; out[i].attendees = ["Priya", "Sam"]
+            default: break
+            }
+        }
         let y = cal.component(.year, from: .now)
         for yy in (y - 1)...(y + 1) {
             for (m, d, t) in [(1, 1, "New Year's Day"), (7, 4, "Independence Day"), (12, 25, "Christmas Day"), (12, 31, "New Year's Eve")] {

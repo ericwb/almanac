@@ -21,6 +21,9 @@ struct AlmanacApp: App {
                 Button("New Event") { model.newEvent() }.keyboardShortcut("n")
                     .disabled(model.events.writableCalendars.isEmpty)
             }
+            CommandGroup(after: .textEditing) {
+                Button("Find…") { model.startSearch() }.keyboardShortcut("f")
+            }
             CommandGroup(before: .sidebar) {
                 ForEach(Array(ViewMode.allCases.enumerated()), id: \.element) { i, m in
                     Button("By \(m.rawValue)") { model.mode = m }

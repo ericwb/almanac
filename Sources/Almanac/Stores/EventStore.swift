@@ -11,6 +11,8 @@ struct CalendarInfo: Identifiable, Hashable {
 
 struct CalEvent: Identifiable, Equatable {
     enum Kind { case standard, birthday, holiday }
+    /// Whether other people are on the event, and so may hear about changes to it.
+    enum Guests { case none, invitedByMe, invitedByOther }
 
     let id: String
     var title: String
@@ -23,6 +25,7 @@ struct CalEvent: Identifiable, Equatable {
     var url: URL?
     var attendees: [String] = []
     var kind = Kind.standard
+    var guests = Guests.none
     var ek: EKEvent?
 
     var repeats: Bool { ek?.hasRecurrenceRules ?? false }
@@ -213,7 +216,12 @@ final class EventStore {
                  calendarID: e.calendar?.calendarIdentifier ?? "", color: e.calendar?.color ?? .systemBlue,
                  editable: e.calendar?.allowsContentModifications ?? false,
                  location: e.location ?? "", notes: e.notes ?? "", url: e.url,
-                 attendees: (e.attendees ?? []).compactMap(\.name), kind: kind(of: e), ek: e)
+                 attendees: (e.attendees ?? []).compactMap(\.name), kind: kind(of: e), guests: guests(of: e), ek: e)
+    }
+
+    private static func guests(of e: EKEvent) -> CalEvent.Guests {
+        guard e.hasAttendees else { return .none }
+        return e.organizer.map(\.isCurrentUser) == false ? .invitedByOther : .invitedByMe
     }
 
     private static func kind(of e: EKEvent) -> CalEvent.Kind {
@@ -242,6 +250,7 @@ final class EventStore {
             var e = CalEvent(id: d.existing?.id ?? UUID().uuidString, title: title.isEmpty ? "New Event" : title,
                              start: start, end: end, isAllDay: d.isAllDay, calendarID: c.id, color: c.color, editable: true)
             e.location = d.location; e.notes = d.notes; e.url = url
+            e.attendees = d.existing?.attendees ?? []; e.guests = d.existing?.guests ?? .none
             demoEvents.removeAll { $0.id == e.id }
             demoEvents.append(e)
             fetch()

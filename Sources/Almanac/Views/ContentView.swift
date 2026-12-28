@@ -23,7 +23,7 @@ struct ContentView: View {
                 }
                 if !model.searchText.isEmpty {
                     Divider()
-                    SearchResults().frame(width: 260)
+                    SearchResults().frame(width: 260).background(SearchRegion())
                 }
             }
             .background(Color(nsColor: .textBackgroundColor))
@@ -44,10 +44,10 @@ struct ContentView: View {
                 .pickerStyle(.segmented)
                 .frame(width: 280)
             }
+            ToolbarItem(placement: .primaryAction) { SearchControl() }
         }
-        .searchable(text: $model.searchText, placement: .toolbar)
         .onChange(of: model.mode) { model.modeChanged() }
-        .sheet(item: $model.draft) { EventEditor(draft: $0) }
+        .sheet(item: $model.draft, onDismiss: model.editorClosed) { EventEditor(draft: $0) }
         .sheet(isPresented: $model.showsPlacePicker) { PlacePicker() }
         .confirmationDialog(model.pendingChange?.title ?? "",
                             isPresented: Binding { model.pendingChange != nil } set: { if !$0 { model.pendingChange = nil } },
@@ -57,9 +57,11 @@ struct ContentView: View {
                 Button(change.isDelete ? "Delete Only This Event" : "Change Only This Event", role: role) { change.apply(.thisEvent) }
                 Button(change.isDelete ? "Delete All Future Events" : "Change All Future Events", role: role) { change.apply(.futureEvents) }
             } else {
-                Button("Delete", role: role) { change.apply(.thisEvent) }
+                Button(change.isDelete ? "Delete" : "Change Event", role: role) { change.apply(.thisEvent) }
             }
             Button("Cancel", role: .cancel) {}
+        } message: { change in
+            if let message = change.message { Text(message) }
         }
         .alert("The change couldn’t be saved", isPresented: Binding { events.errorMessage != nil } set: { if !$0 { events.errorMessage = nil } }) {
             Button("OK") {}
@@ -83,7 +85,8 @@ struct HeaderView: View {
                 arrow("Next", "chevron.right", 1)
             }
             .controlSize(.large)
-            .roundedButtons()
+            // Grey fill rather than glass, which all but disappears on the white page.
+            .buttonStyle(.bordered)
         }
         .padding(.horizontal, 14)
         .padding(.top, 8)
@@ -108,13 +111,6 @@ struct HeaderView: View {
         case .day: return Text(d, format: .dateTime.month(.wide).day().year()).bold()
         default: return Text(d, format: .dateTime.month(.wide)).bold() + Text(" ") + year
         }
-    }
-}
-
-private extension View {
-    /// Glass on macOS 26, as in its toolbars; plain bordered buttons before that.
-    @ViewBuilder func roundedButtons() -> some View {
-        if #available(macOS 26, *) { buttonStyle(.glass) } else { buttonStyle(.bordered) }
     }
 }
 

@@ -167,9 +167,7 @@ struct EventEditor: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(draft.existing == nil ? "Add" : "Save") {
-                    let d = draft
-                    dismiss()
-                    model.save(d)
+                    model.finish(draft)
                 }
                 .keyboardShortcut(.defaultAction)
             }
