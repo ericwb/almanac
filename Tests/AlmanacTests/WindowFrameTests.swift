@@ -10,7 +10,7 @@ final class WindowFrameTests: XCTestCase {
         defer { UserDefaults.standard.removeObject(forKey: key) }
 
         func open() async throws -> NSWindow {
-            let w = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 600),
+            let w = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 400, height: 300),
                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.contentView = NSHostingView(rootView: Color.clear.frame(minWidth: 200, minHeight: 200)
@@ -19,7 +19,7 @@ final class WindowFrameTests: XCTestCase {
             return w
         }
         let first = try await open()
-        let wanted = NSRect(x: 140, y: 120, width: 1010, height: 655)
+        let wanted = NSRect(x: 140, y: 120, width: 510, height: 355)
         first.setFrame(wanted, display: true)
         first.close()
 
