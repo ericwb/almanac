@@ -138,10 +138,8 @@ private struct MonthEvent: View {
     var body: some View {
         let color = Color(nsColor: event.color)
         if event.isBar {
-            Text(event.title)
-                .font(.system(size: 11, weight: .medium)).lineLimit(1)
-                .foregroundStyle(event.color.eventText)
-                .padding(.horizontal, 5)
+            BarLabel(event: event)
+                .padding(.leading, event.symbol == nil ? 5 : 3).padding(.trailing, 5)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .background(color.opacity(0.25), in: UnevenRoundedRectangle(
                     topLeadingRadius: segment.continuesBefore ? 0 : 4, bottomLeadingRadius: segment.continuesBefore ? 0 : 4,

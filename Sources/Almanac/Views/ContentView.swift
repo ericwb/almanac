@@ -30,6 +30,7 @@ struct ContentView: View {
         }
         .navigationTitle("Almanac")
         .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button("New Event", systemImage: "plus") { model.newEvent() }
@@ -76,17 +77,27 @@ struct HeaderView: View {
                 .lineLimit(1)
             Spacer()
             WeatherStatus()
-            HStack(spacing: 4) {
-                Button("Previous", systemImage: "chevron.left") { model.step(-1) }
-                Button("Today") { model.go(to: .now) }
-                Button("Next", systemImage: "chevron.right") { model.step(1) }
+            HStack(spacing: 6) {
+                arrow("Previous", "chevron.left", -1)
+                Button("Today") { model.go(to: .now) }.buttonBorderShape(.capsule)
+                arrow("Next", "chevron.right", 1)
             }
-            .labelStyle(.iconOnly)
-            .controlSize(.regular)
+            .controlSize(.large)
+            .roundedButtons()
         }
         .padding(.horizontal, 14)
         .padding(.top, 8)
         .padding(.bottom, 10)
+    }
+
+    private func arrow(_ name: String, _ symbol: String, _ step: Int) -> some View {
+        Button { model.step(step) } label: {
+            // Sized so the circle is as tall as the Today button.
+            Image(systemName: symbol).frame(width: 18, height: 18)
+        }
+        .buttonBorderShape(.circle)
+        .accessibilityLabel(name)
+        .help(name)
     }
 
     private var title: Text {
@@ -97,6 +108,13 @@ struct HeaderView: View {
         case .day: return Text(d, format: .dateTime.month(.wide).day().year()).bold()
         default: return Text(d, format: .dateTime.month(.wide)).bold() + Text(" ") + year
         }
+    }
+}
+
+private extension View {
+    /// Glass on macOS 26, as in its toolbars; plain bordered buttons before that.
+    @ViewBuilder func roundedButtons() -> some View {
+        if #available(macOS 26, *) { buttonStyle(.glass) } else { buttonStyle(.bordered) }
     }
 }
 

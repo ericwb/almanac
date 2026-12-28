@@ -9,6 +9,7 @@ struct AlmanacApp: App {
             ContentView()
                 .environment(model)
                 .frame(minWidth: 860, minHeight: 560)
+                .background(WindowFrameSaver(name: "mainWindowFrame"))
                 .task { await model.start() }
         }
         .defaultSize(width: 1240, height: 820)

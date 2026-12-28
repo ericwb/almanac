@@ -98,6 +98,14 @@ final class WeatherStore {
         let gen = generation
         status = .loading
         async let climateLoad: Void = loadClimate(place, gen)
+        let saved = Self.cacheFile(place, "forecast")
+        // Start from the last forecast, if it's recent, while the new one loads.
+        if recent.isEmpty, let made = try? saved.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+           Date.now.timeIntervalSince(made) < 2 * 86_400, let data = try? Data(contentsOf: saved),
+           let parsed = try? OpenMeteo.parse(data, today: DayKey(.now, calendar: .current)) {
+            recent = parsed.days
+            hours = parsed.hours
+        }
         do {
             let data = try await fetch("https://api.open-meteo.com/v1/forecast", place, [
                 "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
@@ -110,6 +118,7 @@ final class WeatherStore {
             hours = parsed.hours
             updated = .now
             status = .ready
+            Self.write(data, to: saved)
         } catch {
             guard gen == generation else { return }
             status = .failed(error.localizedDescription)
@@ -151,10 +160,7 @@ final class WeatherStore {
             : DayKey(cal.date(byAdding: .day, value: -3, to: .now)!, calendar: .current).iso
         guard end >= "\(years.lowerBound)-01-01" else { return [:] }
 
-        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("AlmanacWeather", isDirectory: true)
-        let file = dir.appendingPathComponent(
-            String(format: "%.2f_%.2f_%d-%d.json", place.latitude, place.longitude, years.lowerBound, years.upperBound))
+        let file = Self.cacheFile(place, "\(years.lowerBound)-\(years.upperBound)")
         if complete, let data = try? Data(contentsOf: file), let p = try? OpenMeteo.parse(data, today: today) { return p.days }
 
         let data = try await fetch("https://archive-api.open-meteo.com/v1/archive", place, [
@@ -162,11 +168,19 @@ final class WeatherStore {
             "start_date": "\(years.lowerBound)-01-01", "end_date": end,
         ])
         let parsed = try OpenMeteo.parse(data, today: today)
-        if complete {
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try? data.write(to: file, options: .atomic)
-        }
+        if complete { Self.write(data, to: file) }
         return parsed.days
+    }
+
+    private static func cacheFile(_ place: Place, _ name: String) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("AlmanacWeather", isDirectory: true)
+            .appendingPathComponent(String(format: "%.2f_%.2f_", place.latitude, place.longitude) + name + ".json")
+    }
+
+    private static func write(_ data: Data, to file: URL) {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
     }
 
     private func fetch(_ base: String, _ place: Place, _ query: [String: String]) async throws -> Data {
@@ -180,10 +194,21 @@ final class WeatherStore {
         return try await Self.get(c.url!)
     }
 
+    /// Replies normally take well under a second, but some connections to the service
+    /// never answer, so give up on those quickly and try again on a new one.
     private static func get(_ url: URL) async throws -> Data {
-        let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 20))
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return data
+        for timeout in [4.0, 8, 20] {
+            let session = URLSession(configuration: .ephemeral)
+            defer { session.finishTasksAndInvalidate() }
+            do {
+                let (data, response) = try await session.data(for: URLRequest(url: url, timeoutInterval: timeout))
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+                return data
+            } catch let error as URLError where error.code == .timedOut || error.code == .networkConnectionLost {
+                continue
+            }
+        }
+        throw URLError(.timedOut)
     }
 
     // MARK: City search

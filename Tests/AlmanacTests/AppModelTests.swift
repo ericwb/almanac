@@ -74,6 +74,15 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(cal.component(.day, from: model.date), 1)
     }
 
+    func testEventIcons() throws {
+        XCTAssertEqual(try event("Christmas Day").symbol, "star.circle.fill")
+        XCTAssertEqual(try event("Sam’s Birthday").symbol, "gift.circle.fill")
+        XCTAssertEqual(try event("Portland trip").symbol, "calendar.circle.fill")
+        XCTAssertNil(try event("Dentist").symbol)
+        XCTAssertTrue(CalEvent.isHolidayCalendar(title: "Holidays in United States", writable: false))
+        XCTAssertFalse(CalEvent.isHolidayCalendar(title: "Holiday plans", writable: true))
+    }
+
     func testSearch() {
         XCTAssertFalse(model.events.search("dentist", around: .now).isEmpty)
         XCTAssertTrue(model.events.search("zebra", around: .now).isEmpty)

@@ -6,7 +6,7 @@ struct SidebarView: View {
 
     var body: some View {
         let store = model.events
-        VStack(spacing: 0) {
+        Group {
             if store.access == .denied {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Almanac can’t see your calendars.").font(.headline)
@@ -16,7 +16,7 @@ struct SidebarView: View {
                     }
                 }
                 .padding()
-                Spacer()
+                .frame(maxHeight: .infinity, alignment: .top)
             } else {
                 List {
                     ForEach(accounts, id: \.self) { account in
@@ -26,7 +26,11 @@ struct SidebarView: View {
                     }
                 }
                 .listStyle(.sidebar)
+                .softTopEdge()
             }
+        }
+        // An inset rather than a stack, so the list fills the sidebar up to the window's top edge.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             MiniMonth(month: model.date, selected: model.date, showsStepper: true) { model.go(to: $0) }
                 .padding(12)
         }
@@ -43,6 +47,13 @@ struct SidebarView: View {
             if on { store.hidden.remove(c.id) } else { store.hidden.insert(c.id) }
         }) { Text(c.title).lineLimit(1) }
             .toggleStyle(CalendarCheckbox(color: Color(nsColor: c.color)))
+    }
+}
+
+private extension View {
+    /// Keeps the strip behind the window buttons see-through, so the sidebar reads as one panel.
+    @ViewBuilder func softTopEdge() -> some View {
+        if #available(macOS 26, *) { scrollEdgeEffectStyle(.soft, for: .top) } else { self }
     }
 }
 

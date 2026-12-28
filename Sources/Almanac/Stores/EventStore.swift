@@ -10,6 +10,8 @@ struct CalendarInfo: Identifiable, Hashable {
 }
 
 struct CalEvent: Identifiable, Equatable {
+    enum Kind { case standard, birthday, holiday }
+
     let id: String
     var title: String
     var start: Date, end: Date
@@ -20,11 +22,29 @@ struct CalEvent: Identifiable, Equatable {
     var location = "", notes = ""
     var url: URL?
     var attendees: [String] = []
+    var kind = Kind.standard
     var ek: EKEvent?
 
     var repeats: Bool { ek?.hasRecurrenceRules ?? false }
     /// All-day events, and timed ones of a day or more, are drawn as bars.
     var isBar: Bool { isAllDay || end.timeIntervalSince(start) >= 86_400 }
+    /// Icon before the title, following Apple's Calendar.
+    var symbol: String? {
+        switch kind {
+        case .birthday: "gift.circle.fill"
+        case .holiday: "star.circle.fill"
+        case .standard: isAllDay ? "calendar.circle.fill" : nil
+        }
+    }
+
+    /// EventKit has no public flag for holiday calendars, so they are recognised as
+    /// read-only calendars with "holiday" in the name, in the languages Apple and Google use.
+    static func isHolidayCalendar(title: String, writable: Bool) -> Bool {
+        let words = ["holiday", "feiertag", "férié", "festivo", "festivi", "feriado", "feestdag",
+                     "helgdag", "helligdag", "祝日", "节假日", "節假日", "공휴일"]
+        return !writable && words.contains { title.localizedCaseInsensitiveContains($0) }
+    }
+
     /// The last moment that belongs to the event (ends are exclusive).
     var lastInstant: Date { max(start, end.addingTimeInterval(-1)) }
 
@@ -193,7 +213,13 @@ final class EventStore {
                  calendarID: e.calendar?.calendarIdentifier ?? "", color: e.calendar?.color ?? .systemBlue,
                  editable: e.calendar?.allowsContentModifications ?? false,
                  location: e.location ?? "", notes: e.notes ?? "", url: e.url,
-                 attendees: (e.attendees ?? []).compactMap(\.name), ek: e)
+                 attendees: (e.attendees ?? []).compactMap(\.name), kind: kind(of: e), ek: e)
+    }
+
+    private static func kind(of e: EKEvent) -> CalEvent.Kind {
+        guard let c = e.calendar else { return .standard }
+        if c.type == .birthday || e.birthdayContactIdentifier != nil { return .birthday }
+        return CalEvent.isHolidayCalendar(title: c.title, writable: c.allowsContentModifications) ? .holiday : .standard
     }
 
     // MARK: Changes

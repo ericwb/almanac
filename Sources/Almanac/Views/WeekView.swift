@@ -101,9 +101,8 @@ struct WeekView: View {
                 }
                 ForEach(layout.segments, id: \.id) { s in
                     if let e = byID[s.id] {
-                        Text(e.title).font(.system(size: 11, weight: .medium)).lineLimit(1)
-                            .foregroundStyle(e.color.eventText)
-                            .padding(.horizontal, 6)
+                        BarLabel(event: e)
+                            .padding(.leading, e.symbol == nil ? 6 : 3).padding(.trailing, 6)
                             .frame(width: CGFloat(s.last - s.first + 1) * col - 5, height: lane - 2, alignment: .leading)
                             .background(Color(nsColor: e.color).opacity(0.25), in: RoundedRectangle(cornerRadius: 4))
                             .selectable(e, anchor: "\(e.id)|bar")

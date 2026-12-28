@@ -10,6 +10,7 @@ enum DemoData {
             CalendarInfo(id: "family", title: "Family", account: "iCloud", color: .systemGreen, writable: true),
             CalendarInfo(id: "travel", title: "Travel", account: "iCloud", color: .systemOrange, writable: true),
             CalendarInfo(id: "holidays", title: "US Holidays", account: "Other", color: .systemRed, writable: false),
+            CalendarInfo(id: "birthdays", title: "Birthdays", account: "Other", color: .systemGray, writable: false),
         ]
         let cal = Calendar.current
         let week = cal.startOfWeek(for: .now)
@@ -20,10 +21,10 @@ enum DemoData {
                                 end: cal.date(onDay: d, minute: to), isAllDay: false, calendarID: c,
                                 color: info.color, editable: info.writable, location: place))
         }
-        func allDay(_ title: String, _ c: String, _ start: Date, _ days: Int = 1) {
+        func allDay(_ title: String, _ c: String, _ start: Date, _ days: Int = 1, kind: CalEvent.Kind = .standard) {
             let info = cals.first { $0.id == c }!
             out.append(CalEvent(id: "demo\(out.count)", title: title, start: start, end: cal.adding(days: days, to: start),
-                                isAllDay: true, calendarID: c, color: info.color, editable: info.writable))
+                                isAllDay: true, calendarID: c, color: info.color, editable: info.writable, kind: kind))
         }
         for w in -5...6 {
             let o = w * 7
@@ -37,10 +38,11 @@ enum DemoData {
             if w % 3 == 0 { allDay("Portland trip", "travel", cal.adding(days: o + 4, to: week), 5) }
             if w == 0 { add("Lunch", "home", 2, 720, 780); add("Focus time", "work", 2, 840, 960); add("School play", "family", 2, 1080, 1170) }
         }
+        allDay("Sam’s Birthday", "birthdays", cal.adding(days: 3, to: week), kind: .birthday)
         let y = cal.component(.year, from: .now)
         for yy in (y - 1)...(y + 1) {
             for (m, d, t) in [(1, 1, "New Year's Day"), (7, 4, "Independence Day"), (12, 25, "Christmas Day"), (12, 31, "New Year's Eve")] {
-                allDay(t, "holidays", cal.date(from: DateComponents(year: yy, month: m, day: d))!)
+                allDay(t, "holidays", cal.date(from: DateComponents(year: yy, month: m, day: d))!, kind: .holiday)
             }
         }
         return (cals, out)

@@ -13,6 +13,21 @@ extension NSColor {
     }
 }
 
+/// Title of an all-day event, with its icon.
+struct BarLabel: View {
+    let event: CalEvent
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if let symbol = event.symbol {
+                Image(systemName: symbol).foregroundStyle(Color(nsColor: event.color)).accessibilityHidden(true)
+            }
+            Text(event.title).foregroundStyle(event.color.eventText).lineLimit(1)
+        }
+        .font(.system(size: 11, weight: .medium))
+    }
+}
+
 /// Opens the details popover for an event. `anchor` distinguishes the places one event appears.
 struct EventSelection: ViewModifier {
     @Environment(AppModel.self) private var model

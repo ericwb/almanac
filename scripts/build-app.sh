@@ -8,7 +8,13 @@ bin="$(swift build -c release --show-bin-path)/Almanac"
 app=build/Almanac.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$bin" "$app/Contents/MacOS/Almanac"
+# SwiftPM records the minimum macOS version as the SDK version. macOS goes by that
+# number when choosing a window style, so without the real one the app gets the
+# old square-cornered, flat-toolbar look.
+minos="$(plutil -extract LSMinimumSystemVersion raw Support/Info.plist)"
+vtool -set-build-version macos "$minos" "$(xcrun --show-sdk-version)" -replace \
+    -output "$app/Contents/MacOS/Almanac" "$bin"
+chmod +x "$app/Contents/MacOS/Almanac"
 cp Support/Info.plist "$app/Contents/Info.plist"
 
 if [ ! -f build/AppIcon.icns ] || [ scripts/make-icon.swift -nt build/AppIcon.icns ]; then
