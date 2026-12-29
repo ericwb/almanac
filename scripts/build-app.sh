@@ -36,8 +36,10 @@ cp Support/Info.plist "$app/Contents/Info.plist"
 if [ -n "${VERSION:-}" ]; then plutil -replace CFBundleShortVersionString -string "$VERSION" "$app/Contents/Info.plist"; fi
 if [ -n "${BUILD_NUMBER:-}" ]; then plutil -replace CFBundleVersion -string "$BUILD_NUMBER" "$app/Contents/Info.plist"; fi
 
-if [ ! -f build/AppIcon.icns ] || [ scripts/make-icon.swift -nt build/AppIcon.icns ]; then
-    swift scripts/make-icon.swift build/AppIcon.iconset
+if [ ! -f build/AppIcon.icns ] || [ scripts/make-icon.swift -nt build/AppIcon.icns ] \
+    || [ Sources/DockIcon/DockIcon.swift -nt build/AppIcon.icns ]; then
+    swiftc -parse-as-library scripts/make-icon.swift Sources/DockIcon/DockIcon.swift -o build/make-icon
+    build/make-icon build/AppIcon.iconset
     iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
 fi
 cp build/AppIcon.icns "$app/Contents/Resources/"
