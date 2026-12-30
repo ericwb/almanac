@@ -127,6 +127,15 @@ public enum OpenMeteo {
     }
 }
 
+/// How long to wait before asking the weather service again after failed attempts.
+public enum RetryDelay {
+    /// 1, 2, 5, 15, then 30 minutes.
+    public static func seconds(afterFailures n: Int) -> TimeInterval {
+        let steps: [TimeInterval] = [60, 120, 300, 900, 1800]
+        return n <= 0 ? 0 : steps[min(n, steps.count) - 1]
+    }
+}
+
 /// What the weather is usually like on a date, from several years of records.
 public struct Climatology: Sendable {
     private let table: [DayWeather?]   // index by ordinal - 1

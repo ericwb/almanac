@@ -121,6 +121,12 @@ final class WeatherTests: XCTestCase {
         XCTAssertNil(c.typical(for: DayKey("2027-07-01")!))
     }
 
+    func testRetryDelayGrowsThenLevelsOff() {
+        XCTAssertEqual(RetryDelay.seconds(afterFailures: 0), 0)
+        XCTAssertEqual((1...7).map { RetryDelay.seconds(afterFailures: $0) }, [60, 120, 300, 900, 1800, 1800, 1800])
+        XCTAssertEqual(RetryDelay.seconds(afterFailures: -1), 0)
+    }
+
     func testUnits() {
         XCTAssertEqual(TemperatureUnit.fahrenheit.format(0), "32°")
         XCTAssertEqual(TemperatureUnit.celsius.format(-0.3), "0°")
