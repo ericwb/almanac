@@ -138,13 +138,31 @@ struct PlacePicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var results: [Place] = []
+    @State private var locating = false
+    @State private var locationFailed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Weather Location").font(.headline)
             Button("Use Current Location", systemImage: "location.fill") {
-                Task { await model.weather.locate() }
-                dismiss()
+                locating = true
+                locationFailed = false
+                Task {
+                    // Stay open until the location is known, so a failure can be shown here.
+                    if await model.weather.locate() { dismiss() } else { locationFailed = true }
+                    locating = false
+                }
+            }
+            .disabled(locating)
+            if locationFailed {
+                Text("Almanac couldn’t get your location. Check that Location Services is on, and allowed for Almanac, in System Settings > Privacy & Security.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button("Open Location Settings…") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(.link).font(.caption)
             }
             TextField("Search for a city", text: $text).textFieldStyle(.roundedBorder)
             List(results, id: \.self) { p in
