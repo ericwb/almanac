@@ -31,6 +31,16 @@ final class DateGridTests: XCTestCase {
         XCTAssertLessThan(DayKey("2026-12-31")!, DayKey("2027-01-01")!)
         XCTAssertEqual(DayKey("2027-12-31")!.ordinal, 366)
     }
+
+    func testDayKeyRejectsImpossibleDates() {
+        for bad in ["2025-13-01", "2025-00-10", "2025-06-99", "2025-06-00"] {
+            XCTAssertNil(DayKey(bad), bad)
+        }
+        XCTAssertNotNil(DayKey("2024-02-29"))
+        // A key built directly can still be out of range; it must not crash the table lookup.
+        XCTAssertEqual(DayKey(year: 2025, month: 13, day: 40).ordinal, 366)
+        XCTAssertEqual(DayKey(year: 2025, month: 0, day: 0).ordinal, 1)
+    }
 }
 
 final class LayoutTests: XCTestCase {
@@ -105,6 +115,13 @@ final class WeatherTests: XCTestCase {
         let json = #"{"daily":{"time":["2020-02-29"],"weather_code":[75],"temperature_2m_max":[1],"temperature_2m_min":[-4]}}"#
         let p = try OpenMeteo.parse(Data(json.utf8), today: DayKey("2026-12-27")!)
         XCTAssertEqual(p.days[DayKey("2020-02-29")!]?.condition, .snow)
+    }
+
+    func testBadDatesInAReplyAreSkipped() throws {
+        let json = #"{"daily":{"time":["2025-13-01","2025-06-15"],"weather_code":[3,3],"temperature_2m_max":[9,9],"temperature_2m_min":[1,1]}}"#
+        let p = try OpenMeteo.parse(Data(json.utf8), today: DayKey("2026-12-27")!)
+        XCTAssertEqual(Array(p.days.keys), [DayKey("2025-06-15")!])
+        _ = Climatology(history: p.days)
     }
 
     func testClimatologyAveragesAcrossYearEnd() {
