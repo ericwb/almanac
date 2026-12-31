@@ -151,8 +151,18 @@ private struct MonthEvent: View {
         } else {
             HStack(spacing: 4) {
                 Capsule().fill(color).frame(width: 3).padding(.vertical, 2)
-                Text(event.title).lineLimit(1)
-                if event.hasCall { CallIcon().foregroundStyle(.secondary) }
+                if event.hasCall {
+                    // The icon only where the whole title still fits beside it.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 4) {
+                            Text(event.title).lineLimit(1).fixedSize()
+                            CallIcon().foregroundStyle(.secondary)
+                        }
+                        Text(event.title).lineLimit(1)
+                    }
+                } else {
+                    Text(event.title).lineLimit(1)
+                }
                 Spacer(minLength: 2)
                 if cell.width > 125 {
                     Text(event.start, format: .dateTime.hour().minute()).foregroundStyle(.secondary).lineLimit(1).fixedSize()

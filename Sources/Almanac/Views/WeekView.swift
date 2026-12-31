@@ -319,7 +319,11 @@ private struct TimedEvent: View {
         HStack(alignment: .top, spacing: 5) {
             Capsule().fill(color).frame(width: 3).padding(.vertical, 2)
             VStack(alignment: .leading, spacing: 0) {
-                Text(event.title).font(.system(size: 11, weight: .semibold)).lineLimit(h > 60 ? 2 : 1)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(event.title).font(.system(size: 11, weight: .semibold)).lineLimit(h > 60 ? 2 : 1)
+                    // Not in a sliver of a column, where it would push the title out.
+                    if event.hasCall, width > 70 { CallIcon() }
+                }
                 if h > 34 {
                     Text(times).font(.system(size: 10)).opacity(0.85).lineLimit(1)
                 }
@@ -329,8 +333,6 @@ private struct TimedEvent: View {
             }
             .padding(.top, 1)
             Spacer(minLength: 0)
-            // Not in a sliver of a column, where it would push the title out.
-            if event.hasCall, width > 70 { CallIcon().padding(.top, 3).padding(.trailing, 5) }
         }
         .foregroundStyle(event.color.eventText)
         .padding(.leading, 2)
