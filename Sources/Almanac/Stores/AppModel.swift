@@ -50,6 +50,7 @@ final class AppModel {
     @ObservationIgnored private var finishedDraft: EventDraft?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var dayObserver: DayObserver?
+    @ObservationIgnored private var keyMonitor: Any?
 
     init(demo: Bool = UserDefaults.standard.bool(forKey: "demo")) {
         events = EventStore(demo: demo)
@@ -67,6 +68,12 @@ final class AppModel {
         dayObserver = DayObserver { NSApp.applicationIconImage = DockIcon.image() }
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
+        }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            MainActor.assumeIsolated {
+                guard let self, let key = EventKey(e), self.keysGoToEvents(in: e.window), self.perform(key) else { return e }
+                return nil
+            }
         }
         async let w: Void = weather.start()
         await events.start()
@@ -241,6 +248,63 @@ final class AppModel {
             d.calendarID = id
         }
         return d
+    }
+
+    // MARK: Keyboard
+
+    /// The keys that act on the selected event.
+    enum EventKey: Equatable {
+        case cut, copy, paste, duplicate, delete
+
+        /// ⌘X, ⌘C, ⌘V, ⌘D, and Delete or Forward Delete on their own.
+        init?(_ e: NSEvent) {
+            let flags = e.modifierFlags.intersection([.command, .option, .control, .shift])
+            self.init(command: flags == .command, plain: flags.isEmpty,
+                      character: e.charactersIgnoringModifiers?.lowercased() ?? "", keyCode: e.keyCode)
+        }
+
+        init?(command: Bool, plain: Bool, character: String, keyCode: UInt16) {
+            switch (command, plain, character, keyCode) {
+            case (true, _, "x", _): self = .cut
+            case (true, _, "c", _): self = .copy
+            case (true, _, "v", _): self = .paste
+            case (true, _, "d", _): self = .duplicate
+            case (_, true, _, 51), (_, true, _, 117): self = .delete
+            default: return nil
+            }
+        }
+    }
+
+    /// Whether a key press in `window` is meant for the calendar: not while text is being
+    /// edited (where the same keys cut, copy and paste text), and not behind a sheet or dialog.
+    private func keysGoToEvents(in window: NSWindow?) -> Bool {
+        guard let window, window === NSApp.mainWindow, window.attachedSheet == nil,
+              draft == nil, pendingChange == nil else { return false }
+        return !(window.firstResponder is NSText)
+    }
+
+    /// Carries out a key on the selected event. Returns false if there was nothing for
+    /// it to do, so the key press is passed on.
+    @discardableResult
+    func perform(_ key: EventKey) -> Bool {
+        let event = highlighted.flatMap { id in events.events.first { $0.id == id } }
+        switch (key, event) {
+        case (.paste, _):
+            // On the selected event's day, or the day being viewed if none is selected.
+            guard clipboard != nil else { return false }
+            paste(on: event?.start ?? date)
+        case (.copy, let e?):
+            copy(e)
+        case (.duplicate, let e?):
+            duplicate(e)
+        case (.cut, let e?) where e.editable:
+            cut(e)
+        case (.delete, let e?) where e.editable:
+            delete(e)
+        default:
+            return false
+        }
+        return true
     }
 
     /// Applies a change at once, unless it repeats or has guests and so needs confirming.
