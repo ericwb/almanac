@@ -120,29 +120,64 @@ struct SearchResults: View {
     @Environment(AppModel.self) private var model
     @State private var results: [CalEvent] = []
     @State private var searched = false
+    /// How many years either side of today are searched. Starts over with each new search panel.
+    @State private var years = EventStore.searchYears[0]
 
     var body: some View {
-        List(results) { e in
-            Button { model.go(to: e.start) } label: {
-                HStack(alignment: .top, spacing: 8) {
-                    RoundedRectangle(cornerRadius: 2).fill(Color(nsColor: e.color)).frame(width: 4)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(e.title).fontWeight(.medium).lineLimit(2)
-                        Text(e.start, format: e.isAllDay ? .dateTime.weekday().month().day().year()
-                             : .dateTime.weekday().month().day().year().hour().minute())
-                            .font(.caption).foregroundStyle(.secondary)
+        ScrollViewReader { proxy in
+            List(results) { e in
+                Button { model.go(to: e.start) } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 2).fill(Color(nsColor: e.color)).frame(width: 4)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(e.title).fontWeight(.medium).lineLimit(2)
+                            Text(e.start, format: e.isAllDay ? .dateTime.weekday().month().day().year()
+                                 : .dateTime.weekday().month().day().year().hour().minute())
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .id(e.id)
             }
-            .buttonStyle(.plain)
+            .overlay { if searched, results.isEmpty { ContentUnavailableView.search(text: model.searchText) } }
+            .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+            .task(id: "\(model.searchText)|\(model.events.revision)|\(years)") {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                results = model.events.search(model.searchText, around: .now, years: years)
+                searched = true
+                // The list runs from the earliest: open it at what's coming up, not years back.
+                // Once the rows are there to scroll to, which they aren't yet.
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
+                if let next = results.first(where: { $0.end >= .now }) ?? results.last {
+                    proxy.scrollTo(next.id, anchor: .top)
+                }
+            }
         }
-        .overlay { if searched, results.isEmpty { ContentUnavailableView.search(text: model.searchText) } }
-        .task(id: "\(model.searchText)|\(model.events.revision)") {
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            results = model.events.search(model.searchText, around: .now)
-            searched = true
+    }
+
+    /// Says how far the search reaches, and offers to go further.
+    private var footer: some View {
+        let range = EventStore.searchRange(around: .now, years: years)
+        let further = EventStore.searchYears.first { $0 > years }
+        return VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 6) {
+                Text("\(range.start, format: .dateTime.month(.abbreviated).year()) – \(range.end, format: .dateTime.month(.abbreviated).year())")
+                    .foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+                if let further {
+                    Button("Search \(further) Years") { years = further }
+                        .buttonStyle(.link)
+                        .help("Look \(further) years either side of today")
+                }
+            }
+            .font(.caption)
+            .padding(.horizontal, 10).padding(.vertical, 6)
         }
+        .background(.bar)
     }
 }

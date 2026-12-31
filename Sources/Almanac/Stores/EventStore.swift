@@ -283,12 +283,33 @@ final class EventStore {
         return ek.events(matching: p).map(Self.convert)
     }
 
-    /// Text search over a year either side of `date`.
-    func search(_ text: String, around date: Date) -> [CalEvent] {
+    /// How many years either side of today a search covers: one to begin with, then
+    /// further each time it is asked to.
+    static let searchYears = [1, 5, 10]
+
+    /// The stretch of time a search covers.
+    static func searchRange(around date: Date, years: Int) -> DateInterval {
+        let span = TimeInterval(years) * 366 * 86_400
+        return DateInterval(start: date - span, end: date + span)
+    }
+
+    /// The same stretch in pieces of two years, because EventKit looks at no more than
+    /// four years in one go and quietly cuts a longer request short.
+    static func searchWindows(around date: Date, years: Int) -> [DateInterval] {
+        let year: TimeInterval = 366 * 86_400
+        return stride(from: -years, to: years, by: 2).map {
+            DateInterval(start: date + TimeInterval($0) * year, end: date + TimeInterval(min($0 + 2, years)) * year)
+        }
+    }
+
+    /// Text search over `years` either side of `date`, earliest first.
+    func search(_ text: String, around date: Date, years: Int = 1) -> [CalEvent] {
         let words = text.split(separator: " ").map(String.init)
         guard !words.isEmpty, access == .granted else { return [] }
-        let year: TimeInterval = 366 * 86_400
-        return query(DateInterval(start: date - year, end: date + year))
+        // An event that runs across two pieces is found in both.
+        var seen = Set<String>()
+        return Self.searchWindows(around: date, years: years).flatMap(query)
+            .filter { seen.insert($0.id).inserted }
             .filter { e in
                 !hidden.contains(e.calendarID) && words.allSatisfy { w in
                     [e.title, e.location, e.notes].contains { $0.localizedStandardContains(w) }
