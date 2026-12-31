@@ -36,7 +36,8 @@ final class SnapshotTests: XCTestCase {
     func testSearchResults() async throws {
         model.mode = .month
         model.searchText = "stand"
-        try await snap("Search", window(), size: CGSize(width: 1180, height: 760))
+        // Long enough for the search, which waits for typing to pause, and its scroll.
+        try await snap("Search", window(), size: CGSize(width: 1180, height: 760), wait: 900)
     }
 
     func testEventPanels() async throws {
@@ -100,14 +101,14 @@ final class SnapshotTests: XCTestCase {
     }
 
     /// Draws `view` at `size`, or at the size it asks for, and fails if nothing was painted.
-    private func snap(_ name: String, _ view: some View, size: CGSize? = nil, dark: Bool = false) async throws {
+    private func snap(_ name: String, _ view: some View, size: CGSize? = nil, dark: Bool = false, wait: Int = 400) async throws {
         let host = NSHostingView(rootView: view.environment(model!).background(Color(nsColor: .windowBackgroundColor)))
         let frame = NSRect(origin: .zero, size: size ?? host.fittingSize)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = host
         host.frame = frame
-        try await Task.sleep(for: .milliseconds(400))
+        try await Task.sleep(for: .milliseconds(wait))
         host.layoutSubtreeIfNeeded()
         XCTAssertGreaterThan(host.bounds.height, 100, name)
         let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds), name)

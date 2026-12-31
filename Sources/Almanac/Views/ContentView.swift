@@ -149,6 +149,9 @@ struct SearchResults: View {
                 results = model.events.search(model.searchText, around: .now, years: years)
                 searched = true
                 // The list runs from the earliest: open it at what's coming up, not years back.
+                // Once the rows are there to scroll to, which they aren't yet.
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
                 if let next = results.first(where: { $0.end >= .now }) ?? results.last {
                     proxy.scrollTo(next.id, anchor: .top)
                 }
