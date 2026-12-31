@@ -165,6 +165,90 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.events.events.count, count)
     }
 
+    func testNewEventsCanBeUndone() throws {
+        let undo = UndoManager()
+        model.undoManager = undo
+        func count(_ title: String) -> Int { model.events.events.filter { $0.title == title }.count }
+
+        model.newEvent(on: model.date)
+        var d = try XCTUnwrap(model.draft)
+        d.title = "Picnic"
+        model.save(d)
+        XCTAssertEqual(undo.undoActionName, "New Event")
+        XCTAssertEqual(count("Picnic"), 1)
+        undo.undo()
+        XCTAssertEqual(count("Picnic"), 0)
+        XCTAssertEqual(undo.redoActionName, "New Event")
+        undo.redo()
+        XCTAssertEqual(count("Picnic"), 1)
+        undo.undo()
+        XCTAssertEqual(count("Picnic"), 0)
+
+        let play = try event("School play")
+        model.duplicate(play)
+        XCTAssertEqual(undo.undoActionName, "Duplicate Event")
+        XCTAssertEqual(count("School play"), 2)
+        undo.undo()
+        XCTAssertEqual(count("School play"), 1)
+        XCTAssertTrue(has(play), "the original is the one that stays")
+
+        model.copy(play)
+        model.paste(on: play.start)
+        XCTAssertEqual(undo.undoActionName, "Paste Event")
+        XCTAssertEqual(count("School play"), 2)
+        undo.undo()
+        XCTAssertEqual(count("School play"), 1)
+        undo.redo()
+        XCTAssertEqual(count("School play"), 2)
+    }
+
+    func testEditsCanBeUndone() throws {
+        let undo = UndoManager()
+        model.undoManager = undo
+        let play = try event("School play")
+
+        var d = EventDraft(play)
+        d.title = "School concert"
+        d.location = "Main hall"
+        model.save(d)
+        XCTAssertEqual(undo.undoActionName, "Edit Event")
+        XCTAssertFalse(model.events.events.contains { $0.title == "School play" })
+        undo.undo()
+        XCTAssertEqual(try event("School play"), play)
+        undo.redo()
+        XCTAssertEqual(try event("School concert").location, "Main hall")
+        undo.undo()
+        XCTAssertEqual(try event("School play"), play)
+
+        let other = try XCTUnwrap(model.events.writableCalendars.first { $0.id != play.calendarID })
+        model.move(play, toCalendar: other.id)
+        XCTAssertEqual(undo.undoActionName, "Change Calendar")
+        XCTAssertEqual(try event("School play").calendarID, other.id)
+        undo.undo()
+        XCTAssertEqual(try event("School play"), play)
+    }
+
+    /// Each step back undoes one thing, latest first.
+    func testUndoGoesBackOneChangeAtATime() throws {
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        model.undoManager = undo
+        let play = try event("School play")
+        func step(_ work: () -> Void) { undo.beginUndoGrouping(); work(); undo.endUndoGrouping() }
+
+        step { model.duplicate(play) }
+        step { var d = EventDraft(play); d.title = "School concert"; model.save(d) }
+        step { model.delete(play); model.pendingChange?.apply(.thisEvent) }
+        XCTAssertFalse(has(play))
+        undo.undo()
+        XCTAssertEqual(try event("School concert").id, play.id)
+        undo.undo()
+        XCTAssertEqual(model.events.events.filter { $0.title == "School play" }.count, 2)
+        undo.undo()
+        XCTAssertEqual(model.events.events.filter { $0.title == "School play" }.count, 1)
+        XCTAssertFalse(undo.canUndo)
+    }
+
     func testResizeCannotInvert() throws {
         let e = try event("School play")
         model.move(e, days: 0, startMinutes: 0, endMinutes: 30, undo: nil)

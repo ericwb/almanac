@@ -211,9 +211,10 @@ final class AppModel {
         save(d)
     }
 
-    func save(_ d: EventDraft) {
-        guard let e = d.existing else { events.save(d, span: .thisEvent); return }
-        change(e) { [events] in events.save(d, span: $0) }
+    /// `name` is what Edit > Undo calls it, if not "New Event" or "Edit Event".
+    func save(_ d: EventDraft, name: String? = nil) {
+        guard let e = d.existing else { events.save(d, span: .thisEvent, undo: undoManager, name: name); return }
+        change(e) { [events, weak self] in events.save(d, span: $0, undo: self?.undoManager, name: name) }
     }
 
     func delete(_ e: CalEvent) {
@@ -244,7 +245,7 @@ final class AppModel {
         guard e.editable, id != e.calendarID, events.writableCalendars.contains(where: { $0.id == id }) else { return }
         var d = EventDraft(e)
         d.calendarID = id
-        save(d)
+        save(d, name: "Change Calendar")
     }
 
     /// Keeps the event for Paste, and puts it on the system clipboard as text, so it
@@ -270,13 +271,13 @@ final class AppModel {
         let days = cal.days(from: cal.startOfDay(for: d.start), to: cal.startOfDay(for: day))
         d.start = cal.shift(d.start, days: days, minutes: 0)
         d.end = cal.shift(d.end, days: days, minutes: 0)
-        events.save(d, span: .thisEvent)
+        save(d, name: "Paste Event")
     }
 
     /// Adds a copy of the event at the same time.
     func duplicate(_ e: CalEvent) {
         guard let d = creatable(EventDraft.copy(of: e)) else { return }
-        events.save(d, span: .thisEvent)
+        save(d, name: "Duplicate Event")
     }
 
     /// A copy can come from a calendar that can't be written to (holidays, birthdays):
