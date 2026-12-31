@@ -152,6 +152,7 @@ private struct MonthEvent: View {
             HStack(spacing: 4) {
                 Capsule().fill(color).frame(width: 3).padding(.vertical, 2)
                 Text(event.title).lineLimit(1)
+                if event.hasCall { CallIcon().foregroundStyle(.secondary) }
                 Spacer(minLength: 2)
                 if cell.width > 125 {
                     Text(event.start, format: .dateTime.hour().minute()).foregroundStyle(.secondary).lineLimit(1).fixedSize()

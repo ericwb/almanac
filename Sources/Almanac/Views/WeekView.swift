@@ -329,6 +329,8 @@ private struct TimedEvent: View {
             }
             .padding(.top, 1)
             Spacer(minLength: 0)
+            // Not in a sliver of a column, where it would push the title out.
+            if event.hasCall, width > 70 { CallIcon().padding(.top, 3).padding(.trailing, 5) }
         }
         .foregroundStyle(event.color.eventText)
         .padding(.leading, 2)

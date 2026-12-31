@@ -11,10 +11,12 @@ public struct MeetingLink: Equatable, Sendable {
 /// sends an invitation, so only http and https links are ever returned: nothing that
 /// would hand the click to another kind of app.
 public enum EventLinks {
+    /// Made once: every event that is loaded is searched for a call link.
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
     /// Web links in `text`, in order, with where each one is.
     public static func webLinks(in text: String) -> [(range: Range<String.Index>, url: URL)] {
-        guard text.contains("."),
-              let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
+        guard text.contains("."), let detector else { return [] }
         return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { m in
             guard let url = m.url, isWeb(url), let r = Range(m.range, in: text) else { return nil }
             return (r, url)
