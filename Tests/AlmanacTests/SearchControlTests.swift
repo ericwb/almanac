@@ -6,7 +6,8 @@ import XCTest
 final class SearchControlTests: XCTestCase {
     /// Search field top right, results below it, calendar everywhere else.
     func testClickingElsewhereClosesSearchButResultsDoNot() async throws {
-        let model = AppModel(demo: true)
+        let model = AppModel(demo: true, pasteboard: .withUniqueName())
+        defer { model.pasteboard.releaseGlobally() }
         let root = VStack(spacing: 0) {
             HStack(spacing: 0) { Spacer(); SearchControl() }.frame(height: 40)
             HStack(spacing: 0) { Color.clear; Color.clear.frame(width: 100).background(SearchRegion()) }
