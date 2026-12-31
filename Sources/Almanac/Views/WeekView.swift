@@ -43,28 +43,28 @@ struct WeekView: View {
                         }
                 }
             }
-            // A two-finger swipe moves the days with the fingers and settles on a page.
-            .background(SwipeCatcher(pageWidth: page, onStep: { model.step($0) }, onSlide: { v in
+            // A two-finger swipe moves the days with the fingers and settles on a day.
+            .background(SwipeCatcher(unit: col, limit: page, onStep: { model.step($0) }, onSlide: { v in
                 guard !settling else { return }
                 sliding = true
                 slide = v
-            }, onSettle: { settle($0, page: page) }))
+            }, onSettle: { settle($0, unit: col) }))
         }
     }
 
-    /// Finishes a swipe: glides to the chosen page, then makes it the current one.
-    private func settle(_ step: Int, page: CGFloat) {
+    /// Finishes a swipe: glides on by that many columns, then makes those the days shown.
+    private func settle(_ steps: Int, unit: CGFloat) {
         guard !settling else { return }
         settling = true
         sliding = true
-        withAnimation(.easeOut(duration: 0.2)) { slide = CGFloat(-step) * page }
+        withAnimation(.easeOut(duration: 0.2)) { slide = CGFloat(-steps) * unit }
         Task {
             try? await Task.sleep(for: .milliseconds(220))
-            // Swap pages and drop the offset together, unanimated, so nothing appears to move.
+            // Swap days and drop the offset together, unanimated, so nothing appears to move.
             var now = Transaction()
             now.disablesAnimations = true
             withTransaction(now) {
-                if step != 0 { model.step(step) }
+                if steps != 0 { model.swipe(days: steps) }
                 slide = 0
                 sliding = false
             }
@@ -385,7 +385,7 @@ struct DayView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(model.date, format: .dateTime.weekday(.wide)).font(.title3).foregroundStyle(.secondary).padding(.leading, 14)
             HStack(spacing: 0) {
-                WeekView(days: [model.date], showsHeader: false).id(model.date)
+                WeekView(days: [model.date], showsHeader: false)
                 Divider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -467,18 +467,20 @@ struct DayWeatherPanel: View {
 }
 
 /// Watches two-finger sideways swipes over its area. A trackpad swipe is reported as it
-/// moves (`onSlide`, in points) and when the fingers lift (`onSettle`: 1 for the next
-/// page, -1 for the previous, 0 to stay). A device without gestures, such as a tilting
-/// mouse wheel, just reports a step (`onStep`). Everything else, vertical scrolling
+/// moves (`onSlide`, in points) and when the fingers lift (`onSettle`: how many columns
+/// of width `unit` to move on, positive for later, 0 to stay). A device without gestures,
+/// such as a tilting mouse wheel, just reports a page step (`onStep`). Everything else, vertical scrolling
 /// included, still reaches the views underneath.
 struct SwipeCatcher: NSViewRepresentable {
-    let pageWidth: CGFloat
+    let unit: CGFloat
+    let limit: CGFloat
     let onStep: (Int) -> Void
     let onSlide: (CGFloat) -> Void
     let onSettle: (Int) -> Void
 
     final class Catcher: NSView {
-        var pageWidth: CGFloat = 1
+        var unit: CGFloat = 1
+        var limit: CGFloat = 1
         var onStep: ((Int) -> Void)?
         var onSlide: ((CGFloat) -> Void)?
         var onSettle: ((Int) -> Void)?
@@ -507,11 +509,11 @@ struct SwipeCatcher: NSViewRepresentable {
                     if step != 0 { self.onStep?(step) }
                     return e
                 }
-                switch self.pages.feed(dx: e.scrollingDeltaX, dy: e.scrollingDeltaY, phase: phase, pageWidth: self.pageWidth) {
+                switch self.pages.feed(dx: e.scrollingDeltaX, dy: e.scrollingDeltaY, phase: phase, unit: self.unit, limit: self.limit) {
                 case .ignore: return e
                 case .consume: return nil
                 case .slide(let v): self.onSlide?(v); return nil
-                case .settle(let page): self.onSettle?(page); return nil
+                case .settle(let steps): self.onSettle?(steps); return nil
                 }
             }
         }
@@ -519,7 +521,8 @@ struct SwipeCatcher: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Catcher { Catcher() }
     func updateNSView(_ v: Catcher, context: Context) {
-        v.pageWidth = pageWidth
+        v.unit = unit
+        v.limit = limit
         v.onStep = onStep; v.onSlide = onSlide; v.onSettle = onSettle
     }
     static func dismantleNSView(_ v: Catcher, coordinator: ()) { v.removeFromSuperview() }
