@@ -219,10 +219,6 @@ struct SettingsView: View {
                 Text("Celsius").tag(TemperatureUnit.celsius)
             }
             .pickerStyle(.radioGroup)
-            Picker("Full forecast link:", selection: $weather.detailsSite) {
-                ForEach(WeatherSite.allCases) { Text($0.title).tag($0) }
-            }
-            .help("Where the “Full Forecast” link in the weather details goes")
             LabeledContent("Location:") { Text(weather.place?.name ?? "Not set") }
             Text("Change the location by clicking its name above the calendar. Muted weather shows what’s typical for a date, averaged from the last five years.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
