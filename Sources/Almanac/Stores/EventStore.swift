@@ -396,7 +396,10 @@ final class EventStore {
         } else {
             return
         }
-        delete(restored, span: .thisEvent, undo: undo)
+        undo?.registerUndo(withTarget: self) { [weak undo] store in
+            MainActor.assumeIsolated { _ = store.delete(restored, span: .thisEvent, undo: undo) }
+        }
+        undo?.setActionName("Delete Event")
     }
 
     private static func mask(_ a: EKEventAvailability) -> EKCalendarEventAvailabilityMask {

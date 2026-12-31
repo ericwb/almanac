@@ -55,9 +55,11 @@ final class AppModelTests: XCTestCase {
     func testDeletingAnEventWithGuestsCannotBeUndone() throws {
         let undo = UndoManager()
         model.undoManager = undo
-        model.delete(try event("Planning"))
+        let e = try event("Planning")
+        XCTAssertNotEqual(e.guests, .none)
+        model.delete(e)
         try XCTUnwrap(model.pendingChange).apply(.thisEvent)
-        XCTAssertThrowsError(try event("Planning"))
+        XCTAssertFalse(model.events.events.contains { $0.id == e.id })
         XCTAssertFalse(undo.canUndo)
     }
 
