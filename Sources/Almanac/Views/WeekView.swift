@@ -442,6 +442,11 @@ struct DayWeatherPanel: View {
                         .font(.callout)
                     }
                 }
+                if store.detailsURL != nil {
+                    Divider()
+                    Button("Full Forecast on \(store.detailsSite == .weatherApp ? "the Weather App" : store.detailsSite.title)…") { store.openDetails() }
+                        .buttonStyle(.link).font(.callout)
+                }
             }
         } else {
             Text("No weather for this day").foregroundStyle(.secondary)
