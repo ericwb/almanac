@@ -254,8 +254,11 @@ final class EventStore {
 
     // MARK: Changes
 
+    /// A new event can be undone, which removes it. So can a change to one event,
+    /// which puts its details back; a change to "all future events" can't, and nor
+    /// can one that starts or stops an event repeating.
     @discardableResult
-    func save(_ d: EventDraft, span: EKSpan) -> Bool {
+    func save(_ d: EventDraft, span: EKSpan, undo: UndoManager? = nil, name: String? = nil) -> Bool {
         let cal = Calendar.current
         var start = d.start, end = d.end
         if d.isAllDay {
@@ -274,13 +277,23 @@ final class EventStore {
             e.location = d.location; e.notes = d.notes; e.url = url
             e.attendees = d.existing?.attendees ?? []; e.guests = d.existing?.guests ?? .none
             e.findCall()
+            let old = demoEvents.first { $0.id == e.id }
             demoEvents.removeAll { $0.id == e.id }
             demoEvents.append(e)
             fetch()
+            if let old {
+                let name = name ?? "Edit Event"
+                register(undo, name) { $0.revert(to: old, undo: $1, name: name) }
+            } else {
+                let name = name ?? "New Event"
+                register(undo, name) { $0.remove(e, span: .thisEvent, whole: true, undo: $1, name: name) }
+            }
             return true
         }
 
+        let isNew = d.existing?.ek == nil
         let e = d.existing?.ek ?? EKEvent(eventStore: ek)
+        let before = isNew ? nil : Fields(e)
         e.title = title.isEmpty ? "New Event" : title
         e.isAllDay = d.isAllDay
         e.startDate = start; e.endDate = end
@@ -307,7 +320,15 @@ final class EventStore {
             case .custom: break
             }
         }
-        return commit(e) { try ek.save(e, span: span, commit: true) }
+        guard commit(e, { try ek.save(e, span: span, commit: true) }) else { return false }
+        if isNew {
+            let name = name ?? "New Event", made = Self.convert(e)
+            register(undo, name) { $0.remove(made, span: .thisEvent, whole: true, undo: $1, name: name) }
+        } else if let before, span == .thisEvent, d.recurrence == d.originalRecurrence {
+            let name = name ?? "Edit Event"
+            register(undo, name) { $0.revert(e, to: before, undo: $1, name: name) }
+        }
+        return true
     }
 
     @discardableResult
@@ -340,64 +361,99 @@ final class EventStore {
     /// comes back as an event of its own, no longer part of the series.
     @discardableResult
     func delete(_ event: CalEvent, span: EKSpan, undo: UndoManager? = nil) -> Bool {
-        let restorable = span == .thisEvent && event.guests == .none
+        remove(event, span: span, whole: false, undo: undo, name: "Delete Event")
+    }
+
+    // MARK: Undo
+
+    /// Registers `work` as the way to undo what was just done. `work` is handed the
+    /// undo manager so that it can register its own reverse, which Redo then runs.
+    private func register(_ undo: UndoManager?, _ name: String, _ work: @escaping (EventStore, UndoManager?) -> Void) {
+        guard let undo else { return }
+        undo.registerUndo(withTarget: self) { [weak undo] store in
+            MainActor.assumeIsolated { work(store, undo) }
+        }
+        undo.setActionName(name)
+    }
+
+    /// `whole` is for taking back an event that was just made: it goes entirely, with
+    /// any repeats, and comes back the same way.
+    @discardableResult
+    private func remove(_ event: CalEvent, span: EKSpan, whole: Bool, undo: UndoManager?, name: String) -> Bool {
+        let restorable = whole || (span == .thisEvent && event.guests == .none)
         let removed: Removed
         if let e = event.ek {
             // Read before removing: the event can't be relied on afterwards.
-            removed = Removed(event: event, fields: restorable ? Removed.Fields(e) : nil)
-            guard commit(e, { try ek.remove(e, span: span, commit: true) }) else { return false }
+            removed = Removed(event: event, fields: restorable ? Fields(e) : nil, whole: whole)
+            guard commit(e, { try ek.remove(e, span: whole ? .futureEvents : span, commit: true) }) else { return false }
         } else {
-            guard demoEvents.contains(where: { $0.id == event.id }) else { return false }
-            removed = Removed(event: event, fields: nil)
+            // As it is now, which may not be how the caller last saw it.
+            guard let current = demoEvents.first(where: { $0.id == event.id }) else { return false }
+            removed = Removed(event: current, fields: nil, whole: whole)
             demoEvents.removeAll { $0.id == event.id }
             fetch()
         }
-        if restorable, let undo {
-            undo.registerUndo(withTarget: self) { [weak undo] store in
-                MainActor.assumeIsolated { store.restore(removed, undo: undo) }
-            }
-            undo.setActionName("Delete Event")
-        }
+        if restorable { register(undo, name) { $0.restore(removed, undo: $1, name: name) } }
         return true
+    }
+
+    /// What can be read from one of EventKit's events and written to another, or back
+    /// to the same one: everything about it but its guests.
+    private struct Fields {
+        let title: String?, location: String?, notes: String?, url: URL?
+        let start: Date, end: Date, isAllDay: Bool
+        let timeZone: TimeZone?, availability: EKEventAvailability
+        let calendar: EKCalendar?
+        let place: EKStructuredLocation?, alarms: [EKAlarm], rules: [EKRecurrenceRule]
+
+        init(_ e: EKEvent) {
+            title = e.title; location = e.location; notes = e.notes; url = e.url
+            start = e.startDate; end = e.endDate; isAllDay = e.isAllDay
+            timeZone = e.timeZone; availability = e.availability
+            calendar = e.calendar
+            place = e.structuredLocation?.copy() as? EKStructuredLocation
+            alarms = (e.alarms ?? []).compactMap { $0.copy() as? EKAlarm }
+            rules = (e.recurrenceRules ?? []).compactMap { $0.copy() as? EKRecurrenceRule }
+        }
+
+        /// The repeat rules are only written when `repeats` is set: for one occurrence
+        /// they belong to the series, not to it.
+        func write(to e: EKEvent, repeats: Bool) {
+            e.title = title; e.notes = notes; e.url = url
+            e.isAllDay = isAllDay
+            e.startDate = start; e.endDate = end
+            if !isAllDay { e.timeZone = timeZone }
+            if e.calendar?.calendarIdentifier != calendar?.calendarIdentifier { e.calendar = calendar }
+            // The place carries the address and the map pin; the plain text is the fallback.
+            if let place {
+                e.structuredLocation = place.copy() as? EKStructuredLocation
+            } else {
+                e.structuredLocation = nil
+                e.location = location
+            }
+            e.alarms = alarms.isEmpty ? nil : alarms.compactMap { $0.copy() as? EKAlarm }
+            if repeats, !rules.isEmpty { e.recurrenceRules = rules.compactMap { $0.copy() as? EKRecurrenceRule } }
+            // Availability can't be set in every kind of calendar.
+            if e.availability != availability,
+               e.calendar?.supportedEventAvailabilities.contains(EventStore.mask(availability)) == true {
+                e.availability = availability
+            }
+        }
     }
 
     /// A deleted event, and for one of EventKit's what it takes to make it again.
     private struct Removed {
-        struct Fields {
-            let title: String?, location: String?, notes: String?, url: URL?
-            let start: Date, end: Date, isAllDay: Bool
-            let timeZone: TimeZone?, availability: EKEventAvailability
-            let calendar: EKCalendar?
-            let place: EKStructuredLocation?, alarms: [EKAlarm]
-
-            init(_ e: EKEvent) {
-                title = e.title; location = e.location; notes = e.notes; url = e.url
-                start = e.startDate; end = e.endDate; isAllDay = e.isAllDay
-                timeZone = e.timeZone; availability = e.availability
-                calendar = e.calendar
-                place = e.structuredLocation?.copy() as? EKStructuredLocation
-                alarms = (e.alarms ?? []).compactMap { $0.copy() as? EKAlarm }
-            }
-        }
         let event: CalEvent
         let fields: Fields?
+        let whole: Bool
     }
 
     /// Undoes a delete. Registers the delete again, which Redo then runs.
-    private func restore(_ r: Removed, undo: UndoManager?) {
+    private func restore(_ r: Removed, undo: UndoManager?, name: String) {
         let restored: CalEvent
         if let f = r.fields {
             let e = EKEvent(eventStore: ek)
-            e.title = f.title; e.notes = f.notes; e.url = f.url
-            e.isAllDay = f.isAllDay
-            e.startDate = f.start; e.endDate = f.end
-            if !f.isAllDay { e.timeZone = f.timeZone }
-            e.calendar = f.calendar
-            // The place carries the address and the map pin; the plain text is the fallback.
-            if let place = f.place { e.structuredLocation = place } else { e.location = f.location }
-            if !f.alarms.isEmpty { e.alarms = f.alarms.compactMap { $0.copy() as? EKAlarm } }
-            // Availability can't be set in every kind of calendar.
-            if e.calendar?.supportedEventAvailabilities.contains(Self.mask(f.availability)) == true { e.availability = f.availability }
+            f.write(to: e, repeats: r.whole)
             guard commit(e, { try ek.save(e, span: .thisEvent, commit: true) }) else { return }
             restored = Self.convert(e)
         } else if isDemo {
@@ -407,13 +463,27 @@ final class EventStore {
         } else {
             return
         }
-        undo?.registerUndo(withTarget: self) { [weak undo] store in
-            MainActor.assumeIsolated { _ = store.delete(restored, span: .thisEvent, undo: undo) }
-        }
-        undo?.setActionName("Delete Event")
+        register(undo, name) { $0.remove(restored, span: .thisEvent, whole: r.whole, undo: $1, name: name) }
     }
 
-    private static func mask(_ a: EKEventAvailability) -> EKCalendarEventAvailabilityMask {
+    /// Puts an edited event back the way it was, and registers the reverse.
+    private func revert(_ e: EKEvent, to f: Fields, undo: UndoManager?, name: String) {
+        let now = Fields(e)
+        f.write(to: e, repeats: false)
+        guard commit(e, { try ek.save(e, span: .thisEvent, commit: true) }) else { return }
+        register(undo, name) { $0.revert(e, to: now, undo: $1, name: name) }
+    }
+
+    /// The same for a sample event.
+    private func revert(to event: CalEvent, undo: UndoManager?, name: String) {
+        guard let i = demoEvents.firstIndex(where: { $0.id == event.id }) else { return }
+        let now = demoEvents[i]
+        demoEvents[i] = event
+        fetch()
+        register(undo, name) { $0.revert(to: now, undo: $1, name: name) }
+    }
+
+    nonisolated private static func mask(_ a: EKEventAvailability) -> EKCalendarEventAvailabilityMask {
         switch a {
         case .busy: .busy
         case .free: .free
