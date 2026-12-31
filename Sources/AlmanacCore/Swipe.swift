@@ -124,6 +124,13 @@ public struct PageSlide {
     /// judgements about feel, and the first thing to adjust if it is off.
     static let brisk = 300.0, quick = 1200.0
 
+    /// How long the columns take to glide into place once the fingers lift, in seconds.
+    /// A week's jump has further to go than a day's, so it gets a little longer. With
+    /// Reduce Motion there is no glide: the days are simply the new ones.
+    public static func glide(steps: Int, reduceMotion: Bool) -> TimeInterval {
+        reduceMotion ? 0 : abs(steps) > 1 ? 0.3 : 0.2
+    }
+
     private mutating func move(_ dx: Double, _ dy: Double, _ time: TimeInterval, _ limit: Double) -> Outcome {
         // Per second, so it means the same whatever rate the trackpad reports at. An
         // event with no usable gap before it is treated as one frame on.
