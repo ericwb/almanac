@@ -191,10 +191,16 @@ final class SwipeTests: XCTestCase {
 
 final class PageSlideTests: XCTestCase {
     /// Feeds one gesture and returns everything it produced.
-    private func gesture(_ p: inout PageSlide, _ moves: [(Double, Double)], unit: Double, limit: Double) -> [PageSlide.Outcome] {
-        var out = [p.feed(dx: 0, dy: 0, phase: .began, unit: unit, limit: limit)]
-        for m in moves { out.append(p.feed(dx: m.0, dy: m.1, phase: .changed, unit: unit, limit: limit)) }
-        out.append(p.feed(dx: 0, dy: 0, phase: .ended, unit: unit, limit: limit))
+    /// Events arrive `rate` times a second.
+    private func gesture(_ p: inout PageSlide, _ moves: [(Double, Double)], unit: Double, limit: Double,
+                         rate: Double = 60) -> [PageSlide.Outcome] {
+        var t = 100.0
+        var out = [p.feed(dx: 0, dy: 0, phase: .began, time: t, unit: unit, limit: limit)]
+        for m in moves {
+            t += 1 / rate
+            out.append(p.feed(dx: m.0, dy: m.1, phase: .changed, time: t, unit: unit, limit: limit))
+        }
+        out.append(p.feed(dx: 0, dy: 0, phase: .ended, time: t + 1 / rate, unit: unit, limit: limit))
         return out
     }
     /// The Day view: one step is the whole width.
@@ -226,21 +232,39 @@ final class PageSlideTests: XCTestCase {
         XCTAssertEqual(out.last, .settle(steps: 1))
     }
 
-    func testWeekViewComesToRestOnAnyDay() {
+    func testSlowSwipeInTheWeekViewGoesDayByDay() {
         var p = PageSlide()
-        // About two and a half columns to the left: two... and a bit is enough for the third.
-        XCTAssertEqual(days(&p, slow(-10, 24)).last, .settle(steps: 3))
+        // It rests on the day nearest to where the fingers left it.
+        XCTAssertEqual(days(&p, slow(-10, 10)).last, .settle(steps: 1))
         XCTAssertEqual(days(&p, slow(-10, 21)).last, .settle(steps: 2))
-        // One column to the right is the day before.
+        XCTAssertEqual(days(&p, slow(-10, 24)).last, .settle(steps: 2))
+        XCTAssertEqual(days(&p, slow(-10, 26)).last, .settle(steps: 3))
         XCTAssertEqual(days(&p, slow(10, 10)).last, .settle(steps: -1))
-        // A nudge goes back.
+        XCTAssertEqual(days(&p, slow(10, 48)).last, .settle(steps: -5))
+        // A small nudge goes back.
         XCTAssertEqual(days(&p, slow(-10, 2)).last, .settle(steps: 0))
-        // A fast swipe carries on past where the fingers left it.
-        let fast = days(&p, Array(repeating: (-30, 0), count: 5))
-        XCTAssertEqual(slides(fast).last, -150)
-        XCTAssertEqual(fast.last, .settle(steps: 5))
-        // But never further than the days drawn either side.
-        XCTAssertEqual(days(&p, Array(repeating: (-90, 0), count: 30)).last, .settle(steps: 7))
+        // A brisk one that didn't get half a day across still moves a day, but only a day.
+        XCTAssertEqual(days(&p, Array(repeating: (-6, 0), count: 5)).last, .settle(steps: 1))
+        // Fast at first but slowed to a stop before lifting: it is where the fingers are that counts.
+        XCTAssertEqual(days(&p, Array(repeating: (-30, 0), count: 5) + slow(-1, 3)).last, .settle(steps: 2))
+    }
+
+    func testQuickSwipeInTheWeekViewGoesExactlyAWeek() {
+        var p = PageSlide()
+        // Whether the fingers travelled one column or four.
+        XCTAssertEqual(days(&p, Array(repeating: (-30, 0), count: 4)).last, .settle(steps: 7))
+        XCTAssertEqual(days(&p, Array(repeating: (-40, 0), count: 10)).last, .settle(steps: 7))
+        XCTAssertEqual(days(&p, Array(repeating: (35, 0), count: 6)).last, .settle(steps: -7))
+        // The days never slide further than the week drawn either side.
+        let hard = days(&p, Array(repeating: (-90, 0), count: 30))
+        XCTAssertEqual(slides(hard).min(), -700)
+        XCTAssertEqual(hard.last, .settle(steps: 7))
+        // The same finger speed reported twice as often, in half-sized pieces, is just as quick.
+        XCTAssertEqual(gesture(&p, Array(repeating: (-15, 0), count: 8), unit: 100, limit: 700, rate: 120).last, .settle(steps: 7))
+        // And the same sized pieces arriving at half the rate are a slower swipe: day by day.
+        XCTAssertEqual(gesture(&p, Array(repeating: (-15, 0), count: 8), unit: 100, limit: 700, rate: 30).last, .settle(steps: 1))
+        // Thrown one way, then flicked back: it has not gone anywhere.
+        XCTAssertEqual(days(&p, Array(repeating: (-10, 0), count: 6) + Array(repeating: (20, 0), count: 2)).last, .settle(steps: 0))
     }
 
     func testDayViewTurnsOnePage() {
@@ -265,15 +289,15 @@ final class PageSlideTests: XCTestCase {
         let out = days(&p, Array(repeating: (1, -12), count: 10) + Array(repeating: (-20, -2), count: 20))
         XCTAssertTrue(out.allSatisfy { $0 == .ignore })
         // Its glide afterwards scrolls as normal.
-        XCTAssertEqual(p.feed(dx: 0, dy: -30, phase: .momentum, unit: 100, limit: 700), .ignore)
+        XCTAssertEqual(p.feed(dx: 0, dy: -30, phase: .momentum, time: 200, unit: 100, limit: 700), .ignore)
     }
 
     func testGlideAfterASidewaysSwipeIsSwallowed() {
         var p = PageSlide()
         _ = days(&p, Array(repeating: (-25, 0), count: 4))
-        XCTAssertEqual(p.feed(dx: -30, dy: -3, phase: .momentum, unit: 100, limit: 700), .consume)
+        XCTAssertEqual(p.feed(dx: -30, dy: -3, phase: .momentum, time: 200, unit: 100, limit: 700), .consume)
         // A device without gestures is not this type's business.
-        XCTAssertEqual(p.feed(dx: -30, dy: 0, phase: .none, unit: 100, limit: 700), .ignore)
+        XCTAssertEqual(p.feed(dx: -30, dy: 0, phase: .none, time: 200, unit: 100, limit: 700), .ignore)
     }
 }
 

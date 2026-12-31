@@ -57,9 +57,11 @@ struct WeekView: View {
         guard !settling else { return }
         settling = true
         sliding = true
-        withAnimation(.easeOut(duration: 0.2)) { slide = CGFloat(-steps) * unit }
+        // A week's jump has further to go than a day's, so give it a little longer.
+        let time = abs(steps) > 1 ? 0.3 : 0.2
+        withAnimation(.easeOut(duration: time)) { slide = CGFloat(-steps) * unit }
         Task {
-            try? await Task.sleep(for: .milliseconds(220))
+            try? await Task.sleep(for: .milliseconds(Int(time * 1000) + 20))
             // Swap days and drop the offset together, unanimated, so nothing appears to move.
             var now = Transaction()
             now.disablesAnimations = true
@@ -509,7 +511,8 @@ struct SwipeCatcher: NSViewRepresentable {
                     if step != 0 { self.onStep?(step) }
                     return e
                 }
-                switch self.pages.feed(dx: e.scrollingDeltaX, dy: e.scrollingDeltaY, phase: phase, unit: self.unit, limit: self.limit) {
+                switch self.pages.feed(dx: e.scrollingDeltaX, dy: e.scrollingDeltaY, phase: phase, time: e.timestamp,
+                                        unit: self.unit, limit: self.limit) {
                 case .ignore: return e
                 case .consume: return nil
                 case .slide(let v): self.onSlide?(v); return nil
