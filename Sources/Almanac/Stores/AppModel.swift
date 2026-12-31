@@ -217,9 +217,17 @@ final class AppModel {
         change(e) { [events, weak self] in events.save(d, span: $0, undo: self?.undoManager, name: name) }
     }
 
+    /// An ordinary event goes at once, as in Calendar: Edit > Undo brings it back.
+    /// The question is still asked where there is something to choose or to warn
+    /// about (a repeating event, an event with guests), and whenever the delete
+    /// couldn't be undone.
     func delete(_ e: CalEvent) {
         selection = nil
         if highlighted == e.id { highlighted = nil }
+        if !e.repeats, e.guests == .none, let undoManager {
+            events.delete(e, span: .thisEvent, undo: undoManager)
+            return
+        }
         let warning: String? = switch e.guests {
         case .none: nil
         case .invitedByMe: "Other people are invited. They may be told it’s cancelled."
@@ -257,7 +265,7 @@ final class AppModel {
         copiedCount = pasteboard.changeCount
     }
 
-    /// Copies the event, then deletes it (after the usual confirmation).
+    /// Copies the event, then deletes it (asking first where a delete would).
     func cut(_ e: CalEvent) {
         guard e.editable else { return }
         copy(e)

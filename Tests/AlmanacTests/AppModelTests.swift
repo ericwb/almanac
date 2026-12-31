@@ -71,7 +71,7 @@ final class AppModelTests: XCTestCase {
         let e = try event("School play"), undo = UndoManager()
         model.undoManager = undo
         model.delete(e)
-        try XCTUnwrap(model.pendingChange).apply(.thisEvent)
+        XCTAssertNil(model.pendingChange, "an ordinary event goes without a question")
         XCTAssertFalse(has(e))
         XCTAssertEqual(undo.undoActionName, "Delete Event")
         undo.undo()
@@ -87,20 +87,22 @@ final class AppModelTests: XCTestCase {
         let e = try event("School play"), undo = UndoManager()
         model.undoManager = undo
         model.cut(e)
-        try XCTUnwrap(model.pendingChange).apply(.thisEvent)
+        XCTAssertNil(model.pendingChange)
         XCTAssertFalse(has(e))
         undo.undo()
         XCTAssertEqual(try event("School play").start, e.start)
         XCTAssertNotNil(model.clipboard)
     }
 
-    /// The guest list can't be written back, so there is nothing honest to offer.
+    /// The guest list can't be written back, so there is nothing honest to offer:
+    /// the question is still asked.
     func testDeletingAnEventWithGuestsCannotBeUndone() throws {
         let undo = UndoManager()
         model.undoManager = undo
         let e = try event("Planning")
         XCTAssertNotEqual(e.guests, .none)
         model.delete(e)
+        XCTAssertTrue(has(e), "not before the answer")
         try XCTUnwrap(model.pendingChange).apply(.thisEvent)
         XCTAssertFalse(has(e))
         XCTAssertFalse(undo.canUndo)
@@ -109,9 +111,21 @@ final class AppModelTests: XCTestCase {
     func testDeletingFutureEventsCannotBeUndone() throws {
         let undo = UndoManager()
         model.undoManager = undo
-        model.delete(try event("School play"))
-        try XCTUnwrap(model.pendingChange).apply(.futureEvents)
+        let e = try event("School play")
+        XCTAssertTrue(model.events.delete(e, span: .futureEvents, undo: undo))
+        XCTAssertFalse(has(e))
         XCTAssertFalse(undo.canUndo)
+    }
+
+    /// With no way to undo it, a delete is confirmed as it always was.
+    func testDeleteAsksWhenItCannotBeUndone() throws {
+        let e = try event("School play")
+        model.undoManager = nil
+        model.delete(e)
+        XCTAssertTrue(has(e))
+        XCTAssertEqual(model.pendingChange?.isDelete, true)
+        try XCTUnwrap(model.pendingChange).apply(.thisEvent)
+        XCTAssertFalse(has(e))
     }
 
     func testEventsWithACallLinkAreMarked() throws {
@@ -238,7 +252,7 @@ final class AppModelTests: XCTestCase {
 
         step { model.duplicate(play) }
         step { var d = EventDraft(play); d.title = "School concert"; model.save(d) }
-        step { model.delete(play); model.pendingChange?.apply(.thisEvent) }
+        step { model.delete(play) }
         XCTAssertFalse(has(play))
         undo.undo()
         XCTAssertEqual(try event("School concert").id, play.id)
