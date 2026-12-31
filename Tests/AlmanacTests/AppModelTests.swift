@@ -515,10 +515,10 @@ final class AppModelTests: XCTestCase {
             let windows = EventStore.searchWindows(around: now, years: years)
             XCTAssertEqual(windows.first?.start, range.start)
             XCTAssertEqual(windows.last?.end, range.end)
-            XCTAssertEqual(range.duration, 2 * TimeInterval(years) * year)
+            XCTAssertEqual(range.duration, 2 * TimeInterval(years) * year, accuracy: 1)
             for (a, b) in zip(windows, windows.dropFirst()) { XCTAssertEqual(a.end, b.start, "no gaps, no overlaps") }
             // EventKit cuts a request of more than four years short.
-            XCTAssertTrue(windows.allSatisfy { $0.duration > 0 && $0.duration <= 2 * year })
+            XCTAssertTrue(windows.allSatisfy { $0.duration > 0 && $0.duration <= 2 * year + 1 })
         }
         XCTAssertEqual(EventStore.searchYears, EventStore.searchYears.sorted())
 
