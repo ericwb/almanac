@@ -29,6 +29,11 @@ final class WeatherStore {
     @ObservationIgnored private let locator = Locator()
     /// Changes with the place, so replies for a previous place are dropped.
     @ObservationIgnored private var generation = 0
+    /// The generation a load is running for, so a second one isn't started alongside it.
+    @ObservationIgnored private var loadingGeneration: Int?
+    /// Failed loads in a row and when the last load began, to space out retries.
+    @ObservationIgnored private var failures = 0
+    @ObservationIgnored private var lastAttempt: Date?
 
     init(demo: Bool) {
         let d = UserDefaults.standard
@@ -94,17 +99,31 @@ final class WeatherStore {
             place = p
             UserDefaults.standard.set(try? JSONEncoder().encode(p), forKey: "place")
             recent = [:]; history = [:]; hours = [:]; climate = nil; requestedYears = []; updated = nil
+            failures = 0; lastAttempt = nil
         }
         await refresh()
     }
 
+    /// Called every few seconds. Reloads half an hour after the last success, and
+    /// after a failure waits longer each time before trying again.
     func refreshIfStale() async {
-        if place != nil, updated.map({ Date.now.timeIntervalSince($0) > 1800 }) ?? true { await refresh() }
+        guard place != nil else { return }
+        let due: Bool
+        if failures > 0, let lastAttempt {
+            due = Date.now.timeIntervalSince(lastAttempt) >= RetryDelay.seconds(afterFailures: failures)
+        } else {
+            due = updated.map { Date.now.timeIntervalSince($0) > 1800 } ?? true
+        }
+        if due { await refresh() }
     }
 
+    /// Loads now, unless a load for this place is already running.
     func refresh() async {
-        guard let place, status != .loading || updated == nil else { return }
+        guard let place, loadingGeneration != generation else { return }
         let gen = generation
+        loadingGeneration = gen
+        defer { if loadingGeneration == gen { loadingGeneration = nil } }
+        lastAttempt = .now
         status = .loading
         async let climateLoad: Void = loadClimate(place, gen)
         let saved = Self.cacheFile(place, "forecast")
@@ -126,10 +145,12 @@ final class WeatherStore {
             recent = parsed.days
             hours = parsed.hours
             updated = .now
+            failures = 0
             status = .ready
             Self.write(data, to: saved)
         } catch {
             guard gen == generation else { return }
+            failures += 1
             status = .failed(error.localizedDescription)
         }
         await climateLoad
