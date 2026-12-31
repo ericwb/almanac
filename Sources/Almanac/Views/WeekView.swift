@@ -99,6 +99,7 @@ struct WeekView: View {
                         .frame(width: col, height: content)
                         .overlay(alignment: .leading) { Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1) }
                         .onTapGesture(count: 2) { model.newEvent(from: d, to: d, allDay: true) }
+                        .onTapGesture { model.highlighted = nil }
                         .offset(x: Self.gutter + CGFloat(i) * col)
                 }
                 ForEach(layout.segments, id: \.id) { s in
@@ -147,6 +148,7 @@ struct WeekView: View {
                         let m = min(snap(v.location.y, to: 30, down: true), 1380)
                         create(day: i, from: m, to: m + 60)
                     })
+                    .simultaneousGesture(TapGesture().onEnded { model.highlighted = nil })
                     .offset(x: Self.gutter + CGFloat(i) * col)
             }
             ForEach(Array(days.enumerated()), id: \.element) { i, d in

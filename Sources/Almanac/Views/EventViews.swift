@@ -28,7 +28,8 @@ struct BarLabel: View {
     }
 }
 
-/// Opens the details popover for an event. `anchor` distinguishes the places one event appears.
+/// Click to select an event, double-click to open its details, as in Calendar.
+/// `anchor` distinguishes the places one event appears.
 struct EventSelection: ViewModifier {
     @Environment(AppModel.self) private var model
     let event: CalEvent
@@ -37,11 +38,19 @@ struct EventSelection: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) { if event.editable { model.selection = nil; model.draft = EventDraft(event) } }
-            .simultaneousGesture(TapGesture().onEnded { model.selection = anchor })
+            .overlay {
+                if model.highlighted == event.id {
+                    RoundedRectangle(cornerRadius: 4).strokeBorder(Color(nsColor: event.color), lineWidth: 1.5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onTapGesture(count: 2) { model.highlighted = event.id; model.selection = anchor }
+            // Alongside, so the first click selects at once rather than waiting to see if a second follows.
+            .simultaneousGesture(TapGesture().onEnded { model.highlighted = event.id })
             .popover(isPresented: Binding { model.selection == anchor } set: { if !$0, model.selection == anchor { model.selection = nil } },
                      arrowEdge: .trailing) { EventDetails(event: event) }
             .contextMenu {
+                Button("Get Info") { model.highlighted = event.id; model.selection = anchor }
                 Button("Edit…") { model.draft = EventDraft(event) }.disabled(!event.editable)
                 Button("Delete") { model.delete(event) }.disabled(!event.editable)
             }
