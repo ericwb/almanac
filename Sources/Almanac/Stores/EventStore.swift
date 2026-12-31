@@ -111,6 +111,18 @@ struct EventDraft: Identifiable {
         }
         originalRecurrence = recurrence; originalAlert = alert
     }
+
+    /// A draft for a new event with the same details as `e`, for Copy and Duplicate.
+    /// The copy is a single event: it doesn't repeat, and it has no guests. A simple
+    /// alert comes along; a custom one can't be rebuilt from a draft and is left off.
+    static func copy(of e: CalEvent) -> EventDraft {
+        var d = EventDraft(e)
+        d.existing = nil
+        d.recurrence = .never; d.originalRecurrence = .never
+        if d.alert == .custom { d.alert = .none }
+        d.originalAlert = .none
+        return d
+    }
 }
 
 @MainActor @Observable

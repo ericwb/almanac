@@ -52,6 +52,19 @@ struct EventSelection: ViewModifier {
             .contextMenu {
                 Button("Get Info") { model.highlighted = event.id; model.selection = anchor }
                 Button("Edit…") { model.draft = EventDraft(event) }.disabled(!event.editable)
+                Divider()
+                Menu("Calendar") {
+                    ForEach(model.events.writableCalendars) { c in
+                        // A toggle shows as a ticked item: the tick marks the event's calendar.
+                        Toggle(c.title, isOn: Binding { c.id == event.calendarID } set: { if $0 { model.move(event, toCalendar: c.id) } })
+                    }
+                }
+                .disabled(!event.editable)
+                Divider()
+                Button("Cut") { model.cut(event) }.disabled(!event.editable)
+                Button("Copy") { model.copy(event) }
+                Button("Paste") { model.paste(on: event.start) }.disabled(model.clipboard == nil)
+                Button("Duplicate") { model.duplicate(event) }.disabled(model.events.writableCalendars.isEmpty)
                 Button("Delete") { model.delete(event) }.disabled(!event.editable)
             }
             .accessibilityElement(children: .combine)

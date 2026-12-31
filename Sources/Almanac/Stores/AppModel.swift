@@ -31,6 +31,8 @@ final class AppModel {
     /// Id of the event picked out by a click. A double click opens its details.
     var highlighted: String?
     var draft: EventDraft?
+    /// The event last cut or copied, ready to paste as a new one.
+    private(set) var clipboard: EventDraft?
     /// A change to a repeating event waiting for "only this" or "all future".
     var pendingChange: PendingChange?
     var searchText = ""
@@ -193,6 +195,52 @@ final class AppModel {
         let end = cal.shift(e.end, days: days, minutes: endMinutes)
         guard e.editable, end > start, start != e.start || end != e.end else { return }
         change(e) { [events] in events.move(e, start: start, end: end, span: $0, undo: undo) }
+    }
+
+    // MARK: Event menu
+
+    /// Moves an event to another calendar.
+    func move(_ e: CalEvent, toCalendar id: String) {
+        guard e.editable, id != e.calendarID, events.writableCalendars.contains(where: { $0.id == id }) else { return }
+        var d = EventDraft(e)
+        d.calendarID = id
+        save(d)
+    }
+
+    func copy(_ e: CalEvent) { clipboard = EventDraft.copy(of: e) }
+
+    /// Copies the event, then deletes it (after the usual confirmation).
+    func cut(_ e: CalEvent) {
+        guard e.editable else { return }
+        copy(e)
+        delete(e)
+    }
+
+    /// Adds the copied event as a new one on `day`, at its original time of day.
+    func paste(on day: Date) {
+        guard let c = clipboard, var d = creatable(c) else { return }
+        let cal = Calendar.current
+        let days = cal.days(from: cal.startOfDay(for: d.start), to: cal.startOfDay(for: day))
+        d.start = cal.shift(d.start, days: days, minutes: 0)
+        d.end = cal.shift(d.end, days: days, minutes: 0)
+        events.save(d, span: .thisEvent)
+    }
+
+    /// Adds a copy of the event at the same time.
+    func duplicate(_ e: CalEvent) {
+        guard let d = creatable(EventDraft.copy(of: e)) else { return }
+        events.save(d, span: .thisEvent)
+    }
+
+    /// A copy can come from a calendar that can't be written to (holidays, birthdays):
+    /// the new event then goes in the default calendar. Nil if there is nowhere to put it.
+    private func creatable(_ draft: EventDraft) -> EventDraft? {
+        var d = draft
+        if !events.writableCalendars.contains(where: { $0.id == d.calendarID }) {
+            guard let id = events.defaultCalendarID else { return nil }
+            d.calendarID = id
+        }
+        return d
     }
 
     /// Applies a change at once, unless it repeats or has guests and so needs confirming.
