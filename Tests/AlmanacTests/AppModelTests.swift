@@ -123,6 +123,61 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.events.events.contains { $0.id == lunch.id })
     }
 
+    func testKeysActOnTheSelectedEvent() throws {
+        typealias Key = AppModel.EventKey
+        XCTAssertEqual(Key(command: true, plain: false, character: "x", keyCode: 7), .cut)
+        XCTAssertEqual(Key(command: true, plain: false, character: "c", keyCode: 8), .copy)
+        XCTAssertEqual(Key(command: true, plain: false, character: "v", keyCode: 9), .paste)
+        XCTAssertEqual(Key(command: true, plain: false, character: "d", keyCode: 2), .duplicate)
+        XCTAssertEqual(Key(command: false, plain: true, character: "\u{7F}", keyCode: 51), .delete)
+        XCTAssertEqual(Key(command: false, plain: true, character: "\u{F728}", keyCode: 117), .delete)
+        XCTAssertNil(Key(command: false, plain: true, character: "c", keyCode: 8), "a letter on its own")
+        XCTAssertNil(Key(command: false, plain: false, character: "c", keyCode: 8), "with other modifiers")
+        XCTAssertNil(Key(command: true, plain: false, character: "\u{7F}", keyCode: 51), "⌘Delete")
+
+        let e = try event("School play")
+        func plays() -> [CalEvent] { model.events.events.filter { $0.title == "School play" } }
+
+        // Nothing selected: nothing happens, and the key is passed on.
+        for key in [Key.cut, .copy, .paste, .duplicate, .delete] { XCTAssertFalse(model.perform(key)) }
+        XCTAssertNil(model.clipboard)
+        XCTAssertNil(model.pendingChange)
+        XCTAssertEqual(plays().count, 1)
+
+        model.highlighted = e.id
+        XCTAssertTrue(model.perform(.duplicate))
+        XCTAssertEqual(plays().count, 2)
+
+        XCTAssertTrue(model.perform(.copy))
+        XCTAssertEqual(model.clipboard?.title, "School play")
+        XCTAssertTrue(model.perform(.paste))
+        XCTAssertEqual(plays().count, 3)
+        XCTAssertTrue(plays().allSatisfy { $0.start == e.start }, "pasted on the selected event's day")
+
+        // With nothing selected, paste lands on the day being viewed.
+        model.highlighted = nil
+        model.go(to: cal.adding(days: 3, to: e.start))
+        XCTAssertTrue(model.perform(.paste))
+        XCTAssertEqual(plays().filter { cal.isDate($0.start, inSameDayAs: model.date) }.count, 1)
+
+        // Delete asks first, as the menu item does.
+        model.highlighted = e.id
+        XCTAssertTrue(model.perform(.delete))
+        try XCTUnwrap(model.pendingChange).apply(.thisEvent)
+        XCTAssertFalse(model.events.events.contains { $0.id == e.id })
+        XCTAssertFalse(model.perform(.copy), "the selected event is gone")
+    }
+
+    func testKeysLeaveReadOnlyEventsAlone() throws {
+        let holiday = try XCTUnwrap(model.events.events.first { !$0.editable })
+        model.highlighted = holiday.id
+        XCTAssertFalse(model.perform(.cut))
+        XCTAssertFalse(model.perform(.delete))
+        XCTAssertNil(model.pendingChange)
+        XCTAssertTrue(model.perform(.copy))
+        XCTAssertEqual(model.clipboard?.title, holiday.title)
+    }
+
     func testCopyFromReadOnlyCalendarPastesIntoAWritableOne() throws {
         let holiday = try XCTUnwrap(model.events.events.first { !$0.editable })
         model.cut(holiday)
