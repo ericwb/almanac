@@ -125,6 +125,7 @@ private struct MonthWeek: View {
         .overlay(alignment: .trailing) { Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1) }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { model.newEvent(on: day) }
+        .onTapGesture { model.highlighted = nil }
         .contextMenu { Button("New Event") { model.newEvent(on: day) } }
     }
 }

@@ -74,6 +74,20 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(cal.component(.day, from: model.date), 1)
     }
 
+    func testHighlightIsDroppedWhenItsEventLeavesView() throws {
+        let e = try event("School play")
+        model.highlighted = e.id
+        model.step(1)
+        XCTAssertNil(model.highlighted, "moving to another page")
+        model.highlighted = e.id
+        model.mode = .day
+        model.modeChanged()
+        XCTAssertNil(model.highlighted, "switching view")
+        model.highlighted = e.id
+        model.delete(e)
+        XCTAssertNil(model.highlighted, "deleting it")
+    }
+
     func testChangesToEventsWithGuestsNeedConfirming() throws {
         let mine = try event("Planning")
         model.move(mine, days: 1, startMinutes: 0, endMinutes: 0, undo: nil)

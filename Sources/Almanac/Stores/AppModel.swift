@@ -28,6 +28,8 @@ final class AppModel {
 
     /// Anchor of the open event popover: event id plus where it was clicked.
     var selection: String?
+    /// Id of the event picked out by a click. A double click opens its details.
+    var highlighted: String?
     var draft: EventDraft?
     /// A change to a repeating event waiting for "only this" or "all future".
     var pendingChange: PendingChange?
@@ -96,6 +98,7 @@ final class AppModel {
     func step(_ n: Int) {
         let cal = Calendar.current
         selection = nil
+        highlighted = nil
         switch mode {
         case .day: go(to: cal.adding(days: n, to: date))
         case .week: go(to: cal.adding(days: 7 * n, to: date))
@@ -127,7 +130,7 @@ final class AppModel {
         events.load(cal.dateInterval(of: unit, for: date)!)
     }
 
-    func modeChanged() { selection = nil; loadEvents() }
+    func modeChanged() { selection = nil; highlighted = nil; loadEvents() }
 
     func startSearch() { isSearching = true }
 
@@ -173,6 +176,7 @@ final class AppModel {
 
     func delete(_ e: CalEvent) {
         selection = nil
+        if highlighted == e.id { highlighted = nil }
         let warning: String? = switch e.guests {
         case .none: nil
         case .invitedByMe: "Other people are invited. They may be told it’s cancelled."
