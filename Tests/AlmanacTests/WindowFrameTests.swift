@@ -19,12 +19,14 @@ final class WindowFrameTests: XCTestCase {
             return w
         }
         let first = try await open()
+        XCTAssertEqual(first.alphaValue, 1, "nothing saved yet, so nothing to hide for")
         let wanted = NSRect(x: 140, y: 120, width: 510, height: 355)
         first.setFrame(wanted, display: true)
         first.close()
 
         let second = try await open()
         XCTAssertEqual(second.frame, wanted)
+        XCTAssertEqual(second.alphaValue, 1, "visible again once it is in place")
         second.close()
     }
 }

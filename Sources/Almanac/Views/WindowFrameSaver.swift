@@ -14,8 +14,16 @@ struct WindowFrameSaver: NSViewRepresentable {
             super.viewDidMoveToWindow()
             tokens.forEach(NotificationCenter.default.removeObserver)
             tokens = []
+            // SwiftUI first shows the window centred at its default size. Moving it after
+            // that is seen as a jump, so when there is a saved frame to go to, keep the
+            // window invisible until it is there.
+            let hidden = UserDefaults.standard.string(forKey: key) != nil ? window : nil
+            hidden?.alphaValue = 0
             // Wait until SwiftUI has applied its default size, then override it.
-            DispatchQueue.main.async { [weak self] in self?.attach() }
+            DispatchQueue.main.async { [weak self] in
+                self?.attach()
+                hidden?.alphaValue = 1
+            }
         }
 
         private func attach() {
