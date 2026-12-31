@@ -1,5 +1,4 @@
 import AlmanacCore
-import AppKit
 import CoreLocation
 import Observation
 
@@ -21,11 +20,6 @@ final class WeatherStore {
     var unit: TemperatureUnit {
         didSet { UserDefaults.standard.set(unit.rawValue, forKey: "temperatureUnit") }
     }
-    /// Where clicking the weather goes for more detail.
-    var detailsSite: WeatherSite {
-        didSet { UserDefaults.standard.set(detailsSite.rawValue, forKey: "weatherDetailsSite") }
-    }
-    @ObservationIgnored private var lastOpenedDetails = Date.distantPast
 
     private var recent: [DayKey: DayWeather] = [:]     // last 3 months + 16-day forecast
     private var history: [DayKey: DayWeather] = [:]    // archive records
@@ -44,7 +38,6 @@ final class WeatherStore {
     init(demo: Bool) {
         let d = UserDefaults.standard
         usesCurrentLocation = !demo && !d.bool(forKey: "manualPlace")
-        detailsSite = d.string(forKey: "weatherDetailsSite").flatMap(WeatherSite.init) ?? .weatherChannel
         unit = d.string(forKey: "temperatureUnit").flatMap(TemperatureUnit.init)
             ?? (Locale.current.measurementSystem == .us ? .fahrenheit : .celsius)
         place = d.data(forKey: "place").flatMap { try? JSONDecoder().decode(Place.self, from: $0) }
@@ -70,18 +63,6 @@ final class WeatherStore {
     }
 
     func hours(_ date: Date) -> [HourWeather] { hours[DayKey(date, calendar: .current)] ?? [] }
-
-    /// The fuller forecast for the current place, on the chosen site. Nil until a place is set.
-    var detailsURL: URL? {
-        place.flatMap { detailsSite.url(latitude: $0.latitude, longitude: $0.longitude) }
-    }
-
-    func openDetails() {
-        // A double click is two clicks: don't open it twice.
-        guard let url = detailsURL, Date.now.timeIntervalSince(lastOpenedDetails) > 1 else { return }
-        lastOpenedDetails = .now
-        NSWorkspace.shared.open(url)
-    }
 
     // MARK: Loading
 

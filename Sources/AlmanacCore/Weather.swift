@@ -155,33 +155,6 @@ public enum OpenMeteo {
     }
 }
 
-/// Where "more weather details" opens.
-public enum WeatherSite: String, CaseIterable, Identifiable, Sendable {
-    case weatherChannel, yr, weatherApp
-
-    public var id: Self { self }
-
-    public var title: String {
-        switch self {
-        case .weatherChannel: "weather.com"
-        case .yr: "Yr (yr.no)"
-        case .weatherApp: "Weather app"
-        }
-    }
-
-    /// The forecast for a place. The websites take coordinates, rounded to two decimals
-    /// (about a kilometre) as they are for the weather service. The Weather app has no
-    /// documented way to be sent to a place, so it just opens.
-    public func url(latitude: Double, longitude: Double) -> URL? {
-        let at = String(format: "%.2f,%.2f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
-        switch self {
-        case .weatherChannel: return URL(string: "https://weather.com/weather/tenday/l/\(at)")
-        case .yr: return URL(string: "https://www.yr.no/en/forecast/daily-table/\(at)")
-        case .weatherApp: return URL(string: "weather://")
-        }
-    }
-}
-
 /// How long to wait before asking the weather service again after failed attempts.
 public enum RetryDelay {
     /// 1, 2, 5, 15, then 30 minutes.
