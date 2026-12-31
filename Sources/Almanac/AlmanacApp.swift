@@ -32,6 +32,17 @@ struct AlmanacApp: App {
                 }
                 .keyboardShortcut("d")
                 .disabled(!model.can(.duplicate))
+                Divider()
+                Button("Edit Event…") {
+                    if model.keysGoToEvents(in: NSApp.keyWindow) { model.perform(.edit) }
+                }
+                .keyboardShortcut("e")
+                .disabled(!model.can(.edit))
+                Button("Get Info") {
+                    if model.keysGoToEvents(in: NSApp.keyWindow) { model.perform(.info) }
+                }
+                .keyboardShortcut("i")
+                .disabled(model.highlightedEvent == nil)
             }
             CommandGroup(after: .textEditing) {
                 Button("Find…") { model.startSearch() }.keyboardShortcut("f")

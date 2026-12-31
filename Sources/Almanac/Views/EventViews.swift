@@ -54,7 +54,10 @@ struct EventSelection: ViewModifier {
             }
             .onTapGesture(count: 2) { model.highlighted = event.id; model.selection = anchor }
             // Alongside, so the first click selects at once rather than waiting to see if a second follows.
-            .simultaneousGesture(TapGesture().onEnded { model.highlighted = event.id })
+            .simultaneousGesture(TapGesture().onEnded { model.highlighted = event.id; model.anchors[event.id] = anchor })
+            // So that ⌘I knows where this event is.
+            .onAppear { model.anchors[event.id] = anchor }
+            .onDisappear { if model.anchors[event.id] == anchor { model.anchors[event.id] = nil } }
             .popover(isPresented: Binding { model.selection == anchor } set: { if !$0, model.selection == anchor { model.selection = nil } },
                      arrowEdge: .trailing) { EventDetails(event: event) }
             .contextMenu {

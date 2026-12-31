@@ -33,6 +33,11 @@ final class AppModel {
     var selection: String?
     /// Id of the event picked out by a click. A double click opens its details.
     var highlighted: String?
+    /// Goes up each time a key moves the selection, for the view to bring it into sight.
+    private(set) var revealed = 0
+    /// Where each event on screen is drawn, by event id: the place its details open
+    /// beside. An event drawn in several places has the one last clicked or drawn.
+    @ObservationIgnored var anchors: [String: String] = [:]
     var draft: EventDraft?
     /// The event that Copy or Cut took, ready to paste as a new one. It is on the system clipboard as
     /// text as well, and once something else is copied there, in this app or any
@@ -304,21 +309,40 @@ final class AppModel {
     /// The keys that act on the selected event.
     enum EventKey: Equatable {
         case cut, copy, paste, duplicate, delete
+        /// Open the editor, show the details, drop the selection.
+        case edit, info, deselect
+        /// To the event after or before this one in time. The arrows can start from
+        /// nothing selected; Tab only moves a selection that is there, so that it is
+        /// left alone for moving between controls otherwise.
+        case next, previous, tabNext, tabPrevious
+        /// To the event nearest in time of day on the day before or after.
+        case earlierDay, laterDay
 
-        /// ⌘X, ⌘C, ⌘V, ⌘D, and Delete or Forward Delete on their own.
+        /// ⌘X, ⌘C, ⌘V, ⌘D, ⌘E, ⌘I, and on their own: Delete or Forward Delete, Return,
+        /// Escape, the arrows, and Tab with or without Shift.
         init?(_ e: NSEvent) {
             let flags = e.modifierFlags.intersection([.command, .option, .control, .shift])
-            self.init(command: flags == .command, plain: flags.isEmpty,
+            self.init(command: flags == .command, plain: flags.isEmpty, shift: flags == .shift,
                       character: e.charactersIgnoringModifiers?.lowercased() ?? "", keyCode: e.keyCode)
         }
 
-        init?(command: Bool, plain: Bool, character: String, keyCode: UInt16) {
+        init?(command: Bool, plain: Bool, shift: Bool = false, character: String, keyCode: UInt16) {
             switch (command, plain, character, keyCode) {
             case (true, _, "x", _): self = .cut
             case (true, _, "c", _): self = .copy
             case (true, _, "v", _): self = .paste
             case (true, _, "d", _): self = .duplicate
+            case (true, _, "e", _): self = .edit
+            case (true, _, "i", _): self = .info
             case (_, true, _, 51), (_, true, _, 117): self = .delete
+            case (_, true, _, 36), (_, true, _, 76): self = .edit
+            case (_, true, _, 53): self = .deselect
+            case (_, true, _, 125): self = .next
+            case (_, true, _, 126): self = .previous
+            case (_, true, _, 123): self = .earlierDay
+            case (_, true, _, 124): self = .laterDay
+            case (_, true, _, 48): self = .tabNext
+            case (_, _, _, 48) where shift: self = .tabPrevious
             default: return nil
             }
         }
@@ -343,8 +367,67 @@ final class AppModel {
         switch key {
         case .paste: clipboard != nil
         case .copy, .duplicate: highlightedEvent != nil
-        case .cut, .delete: highlightedEvent?.editable == true
+        case .cut, .delete, .edit: highlightedEvent?.editable == true
+        // The details open beside the event, so it has to be somewhere on screen.
+        case .info: highlightedEvent.map { anchors[$0.id] != nil } ?? false
+        case .deselect: highlighted != nil
+        case .next, .previous: !selectable.isEmpty
+        case .tabNext, .tabPrevious, .earlierDay, .laterDay: highlightedEvent != nil && !selectable.isEmpty
         }
+    }
+
+    /// The days on show. The year view shows no events.
+    var visibleDays: DateInterval? {
+        let cal = Calendar.current
+        switch mode {
+        case .day: return DateInterval(start: date, end: cal.adding(days: 1, to: date))
+        case .week: return DateInterval(start: weekStart, end: cal.adding(days: 7, to: weekStart))
+        case .month: return DateInterval(start: topWeek, end: cal.adding(days: 7 * MonthView.rows, to: topWeek))
+        case .year: return nil
+        }
+    }
+
+    /// The events on show, in the order they happen: what the keys move between.
+    var selectable: [CalEvent] {
+        guard let days = visibleDays else { return [] }
+        return events.visibleEvents.filter { $0.start < days.end && $0.end > days.start }
+            .sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+    }
+
+    private func select(_ e: CalEvent) {
+        selection = nil
+        highlighted = e.id
+        revealed += 1
+    }
+
+    /// Moves the selection. False if there is nowhere to go sideways, which lets the
+    /// arrow turn the page as it does with nothing selected.
+    private func moveSelection(_ key: EventKey) -> Bool {
+        let all = selectable, cal = Calendar.current
+        guard let current = highlightedEvent, let i = all.firstIndex(where: { $0.id == current.id }) else {
+            guard key == .next || key == .previous, !all.isEmpty else { return false }
+            // Start with what's coming up, if anything on show still is.
+            select(all.first { $0.end >= now } ?? (key == .next ? all[0] : all[all.count - 1]))
+            return true
+        }
+        switch key {
+        case .next, .tabNext:
+            if i + 1 < all.count { select(all[i + 1]) }
+        case .previous, .tabPrevious:
+            if i > 0 { select(all[i - 1]) }
+        case .earlierDay, .laterDay:
+            let later = key == .laterDay, day = cal.startOfDay(for: current.start)
+            let beyond = all.filter { later ? cal.startOfDay(for: $0.start) > day : cal.startOfDay(for: $0.start) < day }
+            let days = beyond.map { cal.startOfDay(for: $0.start) }
+            guard let target = later ? days.min() : days.max() else { return false }
+            let clock = current.start.timeIntervalSince(day)
+            let nearest = beyond.filter { cal.startOfDay(for: $0.start) == target }
+                .min { abs($0.start.timeIntervalSince(target) - clock) < abs($1.start.timeIntervalSince(target) - clock) }
+            if let nearest { select(nearest) }
+        default:
+            return false
+        }
+        return true
     }
 
     /// Carries out a key on the selected event. Returns false if there was nothing for
@@ -354,6 +437,15 @@ final class AppModel {
         guard can(key) else { return false }
         let event = highlightedEvent
         switch (key, event) {
+        case (.edit, let e?):
+            selection = nil
+            draft = EventDraft(e)
+        case (.info, let e?): selection = anchors[e.id]
+        case (.deselect, _):
+            selection = nil
+            highlighted = nil
+        case (.next, _), (.previous, _), (.tabNext, _), (.tabPrevious, _), (.earlierDay, _), (.laterDay, _):
+            return moveSelection(key)
         // On the selected event's day, or the day being viewed if none is selected.
         case (.paste, _): paste(on: event?.start ?? date)
         case (.copy, let e?): copy(e)
