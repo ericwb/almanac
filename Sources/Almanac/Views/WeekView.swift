@@ -29,6 +29,8 @@ struct WeekView: View {
                         }
                 }
             }
+            // A two-finger swipe left or right turns the page, as the arrow buttons do.
+            .background(SwipeCatcher { model.step($0) })
         }
     }
 
@@ -385,4 +387,43 @@ struct DayWeatherPanel: View {
               let d = Calendar.current.date(bySettingHour: p[0], minute: p[1], second: 0, of: Calendar.current.startOfDay(for: date)) else { return nil }
         return hourOnly ? d.formatted(.dateTime.hour()) : d.formatted(date: .omitted, time: .shortened)
     }
+}
+
+/// Watches two-finger sideways swipes over its area and reports each as one step,
+/// 1 for forward and -1 for back. The events still reach the views underneath, so
+/// vertical scrolling is unaffected.
+struct SwipeCatcher: NSViewRepresentable {
+    let onStep: (Int) -> Void
+
+    final class Catcher: NSView {
+        var onStep: ((Int) -> Void)?
+        private var monitor: Any?
+        private var tracker = SwipeTracker()
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+                guard let self, e.window === self.window, self.window?.attachedSheet == nil,
+                      self.bounds.contains(self.convert(e.locationInWindow, from: nil)) else { return e }
+                let phase: SwipeTracker.Phase =
+                    !e.momentumPhase.isEmpty ? .momentum
+                    : e.phase.contains(.began) || e.phase.contains(.mayBegin) ? .began
+                    : e.phase.contains(.ended) || e.phase.contains(.cancelled) ? .ended
+                    : e.phase.contains(.changed) ? .changed : .none
+                // A mouse wheel reports lines rather than points.
+                let scale: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 20
+                let step = self.tracker.feed(dx: e.scrollingDeltaX * scale, dy: e.scrollingDeltaY * scale,
+                                             phase: phase, time: e.timestamp)
+                if step != 0 { self.onStep?(step) }
+                return e
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+    func updateNSView(_ v: Catcher, context: Context) { v.onStep = onStep }
+    static func dismantleNSView(_ v: Catcher, coordinator: ()) { v.removeFromSuperview() }
 }
