@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct AlmanacApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel()
 
     var body: some Scene {
@@ -10,7 +11,10 @@ struct AlmanacApp: App {
                 .environment(model)
                 .frame(minWidth: 860, minHeight: 560)
                 .background(WindowFrameSaver(name: "mainWindowFrame"))
-                .task { await model.start() }
+                .task {
+                    delegate.model = model
+                    await model.start()
+                }
         }
         .defaultSize(width: 1240, height: 820)
         // Always open the calendar, even if restored state says no windows were open.
@@ -20,6 +24,14 @@ struct AlmanacApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("New Event") { model.newEvent() }.keyboardShortcut("n")
                     .disabled(model.events.writableCalendars.isEmpty)
+            }
+            // Cut, Copy, Paste and Delete are the standard items: see AppDelegate.
+            CommandGroup(after: .pasteboard) {
+                Button("Duplicate") {
+                    if model.keysGoToEvents(in: NSApp.keyWindow) { model.perform(.duplicate) }
+                }
+                .keyboardShortcut("d")
+                .disabled(!model.can(.duplicate))
             }
             CommandGroup(after: .textEditing) {
                 Button("Find…") { model.startSearch() }.keyboardShortcut("f")
