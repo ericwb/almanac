@@ -88,6 +88,62 @@ final class LayoutTests: XCTestCase {
     }
 }
 
+final class LinkTests: XCTestCase {
+    func testFindsOnlyWebLinks() {
+        let text = "Agenda: https://example.com/doc?id=1, see also example.org/notes. Call ssh://host.example or mailto:a@b.co, file:///etc/passwd"
+        let found = EventLinks.webLinks(in: text).map(\.url)
+        XCTAssertEqual(found.first?.absoluteString, "https://example.com/doc?id=1")
+        // A bare domain is given http or https depending on the macOS version.
+        XCTAssertEqual(found.map { ($0.host ?? "") + $0.path }, ["example.com/doc", "example.org/notes"])
+        XCTAssertTrue(found.allSatisfy { ["http", "https"].contains($0.scheme) })
+        XCTAssertTrue(EventLinks.webLinks(in: "No links here").isEmpty)
+        XCTAssertTrue(EventLinks.webLinks(in: "").isEmpty)
+    }
+
+    func testLinkedKeepsTheTextAndMarksTheLinks() {
+        let text = "Café ☕️ notes: https://example.com/a and more"
+        let a = EventLinks.linked(text)
+        XCTAssertEqual(String(a.characters), text)
+        let runs = a.runs.compactMap { r in r.link.map { (String(a[r.range].characters), $0.absoluteString) } }
+        XCTAssertEqual(runs.count, 1)
+        XCTAssertEqual(runs.first?.0, "https://example.com/a")
+        XCTAssertEqual(runs.first?.1, "https://example.com/a")
+    }
+
+    func testFindsTheMeetingLink() throws {
+        let zoom = """
+        Sam is inviting you to a scheduled Zoom meeting.
+        Join Zoom Meeting
+        https://us02web.zoom.us/j/81234567890?pwd=abcDEF123
+        Find your local number: https://us02web.zoom.us/u/kabcdefg
+        """
+        let m = try XCTUnwrap(EventLinks.meeting(url: nil, location: "", notes: zoom))
+        XCTAssertEqual(m.service, "Zoom")
+        XCTAssertEqual(m.url.absoluteString, "https://us02web.zoom.us/j/81234567890?pwd=abcDEF123")
+
+        // Location beats notes; the event's own URL beats both.
+        let inLocation = EventLinks.meeting(url: nil, location: "Room 4 / https://meet.google.com/abc-defg-hij", notes: zoom)
+        XCTAssertEqual(inLocation?.service, "Google Meet")
+        let inURL = EventLinks.meeting(url: URL(string: "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x/0"),
+                                       location: "https://meet.google.com/abc-defg-hij", notes: zoom)
+        XCTAssertEqual(inURL?.service, "Microsoft Teams")
+
+        for (link, service) in [("https://acme.webex.com/meet/sam", "Webex"), ("https://facetime.apple.com/join#v=1&p=x", "FaceTime"),
+                                ("https://zoom.us/my/sam", "Zoom"), ("https://teams.live.com/meet/9312345", "Microsoft Teams")] {
+            XCTAssertEqual(EventLinks.meeting(url: nil, location: link, notes: "")?.service, service, link)
+        }
+    }
+
+    func testIgnoresLookalikesAndOrdinaryLinks() {
+        for link in ["https://zoom.us.example.com/j/123", "https://notzoom.us/j/123", "https://example.com/zoom.us/j/123",
+                     "https://zoom.us/u/kabcdefg", "https://zoom.us/", "https://teams.microsoft.com/meetingOptions/?x=1",
+                     "https://meet.google.com", "https://example.com/agenda", "zoommtg://zoom.us/join?confno=123"] {
+            XCTAssertNil(EventLinks.meeting(url: URL(string: link), location: link, notes: link), link)
+        }
+        XCTAssertNil(EventLinks.meeting(url: nil, location: "Conference room B", notes: "Bring snacks."))
+    }
+}
+
 final class SwipeTests: XCTestCase {
     /// Feeds one gesture: began, the given movements, ended. Returns every step it produced.
     private func swipe(_ t: inout SwipeTracker, _ moves: [(Double, Double)], at time: TimeInterval = 0) -> [Int] {
