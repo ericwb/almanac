@@ -14,6 +14,8 @@ final class AppModelTests: XCTestCase {
         try XCTUnwrap(model.events.events.first { $0.title == title })
     }
 
+    private func has(_ e: CalEvent) -> Bool { model.events.events.contains { $0.id == e.id } }
+
     func testMoveAndUndo() throws {
         let e = try event("School play"), undo = UndoManager()
         model.move(e, days: 1, startMinutes: 30, endMinutes: 30, undo: undo)
@@ -29,13 +31,13 @@ final class AppModelTests: XCTestCase {
         model.undoManager = undo
         model.delete(e)
         try XCTUnwrap(model.pendingChange).apply(.thisEvent)
-        XCTAssertThrowsError(try event("School play"))
+        XCTAssertFalse(has(e))
         XCTAssertEqual(undo.undoActionName, "Delete Event")
         undo.undo()
         XCTAssertEqual(try event("School play"), e)
         XCTAssertTrue(undo.canRedo)
         undo.redo()
-        XCTAssertThrowsError(try event("School play"))
+        XCTAssertFalse(has(e))
         undo.undo()
         XCTAssertEqual(try event("School play"), e)
     }
@@ -45,7 +47,7 @@ final class AppModelTests: XCTestCase {
         model.undoManager = undo
         model.cut(e)
         try XCTUnwrap(model.pendingChange).apply(.thisEvent)
-        XCTAssertThrowsError(try event("School play"))
+        XCTAssertFalse(has(e))
         undo.undo()
         XCTAssertEqual(try event("School play").start, e.start)
         XCTAssertNotNil(model.clipboard)
@@ -59,7 +61,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertNotEqual(e.guests, .none)
         model.delete(e)
         try XCTUnwrap(model.pendingChange).apply(.thisEvent)
-        XCTAssertFalse(model.events.events.contains { $0.id == e.id })
+        XCTAssertFalse(has(e))
         XCTAssertFalse(undo.canUndo)
     }
 
@@ -242,7 +244,7 @@ final class AppModelTests: XCTestCase {
         model.highlighted = e.id
         XCTAssertTrue(model.perform(.delete))
         try XCTUnwrap(model.pendingChange).apply(.thisEvent)
-        XCTAssertFalse(model.events.events.contains { $0.id == e.id })
+        XCTAssertFalse(has(e))
         XCTAssertFalse(model.perform(.copy), "the selected event is gone")
     }
 
