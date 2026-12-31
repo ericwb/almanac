@@ -42,6 +42,11 @@ struct WeekView: View {
                             let hasToday = days.contains { Calendar.current.isDateInToday($0) }
                             proxy.scrollTo(hasToday ? max(0, min(h - 2, 14)) : 7, anchor: .top)
                         }
+                        // A key moved the selection: bring that hour into sight, if it isn't.
+                        .onChange(of: model.revealed) {
+                            guard let e = model.highlightedEvent, !e.isBar else { return }
+                            proxy.scrollTo(Calendar.current.component(.hour, from: e.start))
+                        }
                 }
             }
             // A two-finger swipe moves the days with the fingers and settles on a day.

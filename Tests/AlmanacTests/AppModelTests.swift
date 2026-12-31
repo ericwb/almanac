@@ -393,6 +393,104 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.events.events.contains { $0.id == lunch.id })
     }
 
+    func testKeysForOpeningAndMoving() {
+        typealias Key = AppModel.EventKey
+        func plain(_ code: UInt16) -> Key? { Key(command: false, plain: true, character: "", keyCode: code) }
+        XCTAssertEqual(Key(command: true, plain: false, character: "e", keyCode: 14), .edit)
+        XCTAssertEqual(Key(command: true, plain: false, character: "i", keyCode: 34), .info)
+        XCTAssertEqual([36, 76].map(plain), [.edit, .edit], "Return and Enter")
+        XCTAssertEqual(plain(53), .deselect)
+        XCTAssertEqual([125, 126, 123, 124].map(plain), [.next, .previous, .earlierDay, .laterDay])
+        XCTAssertEqual(plain(48), .tabNext)
+        XCTAssertEqual(Key(command: false, plain: false, shift: true, character: "\u{19}", keyCode: 48), .tabPrevious)
+        XCTAssertNil(Key(command: false, plain: false, shift: true, character: "", keyCode: 125), "Shift with an arrow")
+        XCTAssertNil(Key(command: false, plain: false, character: "", keyCode: 36), "Return with other modifiers")
+    }
+
+    func testReturnEditsAndEscapeDeselects() throws {
+        typealias Key = AppModel.EventKey
+        for key in [Key.edit, .info, .deselect, .tabNext, .tabPrevious, .earlierDay, .laterDay] {
+            XCTAssertFalse(model.perform(key), "nothing selected")
+        }
+        let play = try event("School play")
+        model.highlighted = play.id
+        XCTAssertTrue(model.perform(.edit))
+        XCTAssertEqual(model.draft?.existing?.id, play.id)
+        model.draft = nil
+
+        // The details open where the event is drawn; with nowhere known, the key is passed on.
+        XCTAssertFalse(model.perform(.info))
+        model.anchors[play.id] = "there"
+        XCTAssertTrue(model.perform(.info))
+        XCTAssertEqual(model.selection, "there")
+
+        XCTAssertTrue(model.perform(.deselect))
+        XCTAssertNil(model.highlighted)
+        XCTAssertNil(model.selection)
+        XCTAssertFalse(model.perform(.deselect), "Escape is passed on when there is nothing to drop")
+
+        // A holiday can be looked at, not edited.
+        let holiday = try XCTUnwrap(model.events.events.first { !$0.editable })
+        model.highlighted = holiday.id
+        XCTAssertFalse(model.perform(.edit))
+        XCTAssertNil(model.draft)
+    }
+
+    func testArrowsMoveTheSelection() throws {
+        model.mode = .week
+        model.modeChanged()
+        model.go(to: .now)
+        let all = model.selectable
+        XCTAssertGreaterThan(all.count, 5)
+        XCTAssertEqual(all.map(\.start), all.map(\.start).sorted())
+        let days = try XCTUnwrap(model.visibleDays)
+        XCTAssertTrue(all.allSatisfy { $0.start < days.end && $0.end > days.start }, "only what is on show")
+
+        // Down from nothing selects something; then it walks through them in order and stops at the end.
+        XCTAssertTrue(model.perform(.next))
+        XCTAssertNotNil(model.highlightedEvent)
+        model.highlighted = all[0].id
+        for e in all.dropFirst() {
+            XCTAssertTrue(model.perform(.next))
+            XCTAssertEqual(model.highlighted, e.id)
+        }
+        XCTAssertTrue(model.perform(.next))
+        XCTAssertEqual(model.highlighted, all.last?.id, "stays on the last")
+        XCTAssertTrue(model.perform(.tabPrevious))
+        XCTAssertEqual(model.highlighted, all[all.count - 2].id)
+        XCTAssertTrue(model.perform(.tabNext))
+        XCTAssertEqual(model.highlighted, all.last?.id)
+        model.highlighted = all[0].id
+        XCTAssertTrue(model.perform(.previous))
+        XCTAssertEqual(model.highlighted, all[0].id, "stays on the first")
+
+        // Sideways goes to the next day that has events, to the one nearest in time of day.
+        let play = try event("School play"), cal = Calendar.current
+        model.highlighted = play.id
+        XCTAssertTrue(model.perform(.laterDay))
+        let right = try XCTUnwrap(model.highlightedEvent)
+        XCTAssertEqual(cal.days(from: cal.startOfDay(for: play.start), to: cal.startOfDay(for: right.start)), 1)
+        XCTAssertEqual(right.title, "Yoga", "6 PM is nearer the play than the morning stand-up")
+        XCTAssertTrue(model.perform(.earlierDay))
+        XCTAssertEqual(model.highlighted, play.id)
+
+        // At the edge there is nowhere to go, and the arrow is left to turn the page.
+        model.highlighted = all.last?.id
+        XCTAssertFalse(model.perform(.laterDay))
+        XCTAssertEqual(model.highlighted, all.last?.id)
+
+        // Events in a calendar that is switched off aren't stopped at.
+        model.events.hidden = ["work"]
+        XCTAssertFalse(model.selectable.contains { $0.calendarID == "work" })
+        model.events.hidden = []
+
+        // The year view shows no events.
+        model.mode = .year
+        model.modeChanged()
+        XCTAssertTrue(model.selectable.isEmpty)
+        XCTAssertFalse(model.perform(.next))
+    }
+
     func testKeysActOnTheSelectedEvent() throws {
         typealias Key = AppModel.EventKey
         XCTAssertEqual(Key(command: true, plain: false, character: "x", keyCode: 7), .cut)
