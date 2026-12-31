@@ -91,8 +91,11 @@ final class LayoutTests: XCTestCase {
 final class LinkTests: XCTestCase {
     func testFindsOnlyWebLinks() {
         let text = "Agenda: https://example.com/doc?id=1, see also example.org/notes. Call ssh://host.example or mailto:a@b.co, file:///etc/passwd"
-        XCTAssertEqual(EventLinks.webLinks(in: text).map(\.url.absoluteString),
-                       ["https://example.com/doc?id=1", "https://example.org/notes"])
+        let found = EventLinks.webLinks(in: text).map(\.url)
+        XCTAssertEqual(found.first?.absoluteString, "https://example.com/doc?id=1")
+        // A bare domain is given http or https depending on the macOS version.
+        XCTAssertEqual(found.map { ($0.host ?? "") + $0.path }, ["example.com/doc", "example.org/notes"])
+        XCTAssertTrue(found.allSatisfy { ["http", "https"].contains($0.scheme) })
         XCTAssertTrue(EventLinks.webLinks(in: "No links here").isEmpty)
         XCTAssertTrue(EventLinks.webLinks(in: "").isEmpty)
     }
