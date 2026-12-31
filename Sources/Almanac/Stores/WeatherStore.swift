@@ -169,15 +169,26 @@ final class WeatherStore {
             : DayKey(cal.date(byAdding: .day, value: -3, to: .now)!, calendar: .current).iso
         guard end >= "\(years.lowerBound)-01-01" else { return [:] }
 
+        // The archive runs a few days behind, so early in January the year just ended
+        // still lacks its last days. Only a reply that reaches 31 December is kept for good.
+        let last = DayKey(year: years.upperBound, month: 12, day: 31)
         let file = Self.cacheFile(place, "\(years.lowerBound)-\(years.upperBound)")
-        if complete, let data = try? Data(contentsOf: file), let p = try? OpenMeteo.parse(data, today: today) { return p.days }
+        let cached = complete ? (try? Data(contentsOf: file)).flatMap { try? OpenMeteo.parse($0, today: today).days } : nil
+        if let cached, cached[last] != nil { return cached }
 
-        let data = try await fetch("https://archive-api.open-meteo.com/v1/archive", place, [
-            "daily": "weather_code,temperature_2m_max,temperature_2m_min",
-            "start_date": "\(years.lowerBound)-01-01", "end_date": end,
-        ])
+        let data: Data
+        do {
+            data = try await fetch("https://archive-api.open-meteo.com/v1/archive", place, [
+                "daily": "weather_code,temperature_2m_max,temperature_2m_min",
+                "start_date": "\(years.lowerBound)-01-01", "end_date": end,
+            ])
+        } catch {
+            // An incomplete copy from an earlier run is better than nothing while offline.
+            if let cached { return cached }
+            throw error
+        }
         let parsed = try OpenMeteo.parse(data, today: today)
-        if complete { Self.write(data, to: file) }
+        if complete, parsed.days[last] != nil { Self.write(data, to: file) }
         return parsed.days
     }
 
