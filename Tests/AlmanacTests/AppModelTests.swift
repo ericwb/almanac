@@ -8,7 +8,9 @@ final class AppModelTests: XCTestCase {
     private var model: AppModel!
     private let cal = Calendar.current
 
-    override func setUp() async throws { model = AppModel(demo: true) }
+    // A clipboard of its own, so that running the tests doesn't replace what you had copied.
+    override func setUp() async throws { model = AppModel(demo: true, pasteboard: .withUniqueName()) }
+    override func tearDown() async throws { model.pasteboard.releaseGlobally() }
 
     private func event(_ title: String) throws -> CalEvent {
         try XCTUnwrap(model.events.events.first { $0.title == title })
@@ -126,6 +128,41 @@ final class AppModelTests: XCTestCase {
         d.notes = "Programme: https://example.com/play"
         model.save(d)
         XCTAssertFalse(try event("School play").hasCall, "an ordinary link is not a call")
+    }
+
+    func testCopyGoesToTheSystemClipboardAsText() throws {
+        let yoga = try event("Yoga")
+        model.copy(yoga)
+        let text = try XCTUnwrap(model.pasteboard.string(forType: .string))
+        XCTAssertEqual(text, yoga.text())
+        let lines = yoga.text(locale: Locale(identifier: "en_US")).components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertEqual(lines[0], "Yoga")
+        XCTAssertTrue(lines[1].contains("6:00") && lines[1].contains("7:00") && lines[1].contains("PM"), lines[1])
+        XCTAssertEqual(lines[2], "Community Center")
+
+        // A link that is already in the notes isn't repeated; one that isn't gets its own line.
+        let planning = try event("Planning").text()
+        XCTAssertEqual(planning.components(separatedBy: "meet.google.com").count, 2)
+        XCTAssertTrue(try event("Stand-up").text().hasSuffix("https://zoom.us/j/1234567890"))
+
+        // All-day: the days, with no times and without the day after the last one.
+        let trip = try XCTUnwrap(model.events.events.first { $0.title == "Sam’s Birthday" })
+        let when = trip.text(locale: Locale(identifier: "en_US")).components(separatedBy: "\n")[1]
+        XCTAssertFalse(when.contains(":") || when.contains("–"), when)
+    }
+
+    func testPasteStopsOnceSomethingElseIsCopied() throws {
+        model.copy(try event("Yoga"))
+        XCTAssertTrue(model.can(.paste))
+        // As when text is copied in another app.
+        model.pasteboard.clearContents()
+        model.pasteboard.setString("something else", forType: .string)
+        XCTAssertNil(model.clipboard)
+        XCTAssertFalse(model.can(.paste))
+        let count = model.events.events.count
+        model.paste(on: .now)
+        XCTAssertEqual(model.events.events.count, count)
     }
 
     func testResizeCannotInvert() throws {

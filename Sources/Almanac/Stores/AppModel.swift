@@ -34,8 +34,14 @@ final class AppModel {
     /// Id of the event picked out by a click. A double click opens its details.
     var highlighted: String?
     var draft: EventDraft?
-    /// The event last cut or copied, ready to paste as a new one.
-    private(set) var clipboard: EventDraft?
+    /// The event that Copy or Cut took, ready to paste as a new one. It is on the system clipboard as
+    /// text as well, and once something else is copied there, in this app or any
+    /// other, it is no longer what Paste would be expected to bring back.
+    var clipboard: EventDraft? { copiedCount == pasteboard.changeCount ? copied : nil }
+    private var copied: EventDraft?
+    @ObservationIgnored private var copiedCount = -1
+    /// The system clipboard, unless a test supplies one of its own.
+    @ObservationIgnored let pasteboard: NSPasteboard
     /// A change to a repeating event waiting for "only this" or "all future".
     var pendingChange: PendingChange?
     var searchText = ""
@@ -57,7 +63,8 @@ final class AppModel {
     @ObservationIgnored private var dayObserver: DayObserver?
     @ObservationIgnored private var keyMonitor: Any?
 
-    init(demo: Bool = UserDefaults.standard.bool(forKey: "demo")) {
+    init(demo: Bool = UserDefaults.standard.bool(forKey: "demo"), pasteboard: NSPasteboard = .general) {
+        self.pasteboard = pasteboard
         events = EventStore(demo: demo)
         weather = WeatherStore(demo: demo)
         mode = UserDefaults.standard.string(forKey: "viewMode").flatMap(ViewMode.init) ?? .month
@@ -240,7 +247,14 @@ final class AppModel {
         save(d)
     }
 
-    func copy(_ e: CalEvent) { clipboard = EventDraft.copy(of: e) }
+    /// Keeps the event for Paste, and puts it on the system clipboard as text, so it
+    /// can be pasted into a message or a note.
+    func copy(_ e: CalEvent) {
+        copied = EventDraft.copy(of: e)
+        pasteboard.clearContents()
+        pasteboard.setString(e.text(), forType: .string)
+        copiedCount = pasteboard.changeCount
+    }
 
     /// Copies the event, then deletes it (after the usual confirmation).
     func cut(_ e: CalEvent) {

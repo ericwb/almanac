@@ -13,7 +13,7 @@ final class SnapshotTests: XCTestCase {
     private let cal = Calendar.current
 
     override func setUp() async throws {
-        model = AppModel(demo: true)
+        model = AppModel(demo: true, pasteboard: .withUniqueName())
         try model.weather.show(forecast: Self.sampleForecast())
     }
 
