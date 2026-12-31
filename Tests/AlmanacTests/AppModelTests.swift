@@ -507,6 +507,29 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.searchText, "")
     }
 
+    func testSearchReachesFurtherInPieces() {
+        let now = Date.now, year: TimeInterval = 366 * 86_400
+        XCTAssertEqual(EventStore.searchWindows(around: now, years: 1), [EventStore.searchRange(around: now, years: 1)])
+        for years in EventStore.searchYears {
+            let range = EventStore.searchRange(around: now, years: years)
+            let windows = EventStore.searchWindows(around: now, years: years)
+            XCTAssertEqual(windows.first?.start, range.start)
+            XCTAssertEqual(windows.last?.end, range.end)
+            XCTAssertEqual(range.duration, 2 * TimeInterval(years) * year)
+            for (a, b) in zip(windows, windows.dropFirst()) { XCTAssertEqual(a.end, b.start, "no gaps, no overlaps") }
+            // EventKit cuts a request of more than four years short.
+            XCTAssertTrue(windows.allSatisfy { $0.duration > 0 && $0.duration <= 2 * year })
+        }
+        XCTAssertEqual(EventStore.searchYears, EventStore.searchYears.sorted())
+
+        // Looking further finds at least what was found before, each event once.
+        let near = model.events.search("stand", around: now), far = model.events.search("stand", around: now, years: 10)
+        XCTAssertFalse(near.isEmpty)
+        XCTAssertEqual(Set(far.map(\.id)).count, far.count)
+        XCTAssertTrue(Set(near.map(\.id)).isSubset(of: Set(far.map(\.id))))
+        XCTAssertEqual(far.map(\.start), far.map(\.start).sorted())
+    }
+
     func testSearch() {
         XCTAssertFalse(model.events.search("dentist", around: .now).isEmpty)
         XCTAssertTrue(model.events.search("zebra", around: .now).isEmpty)
