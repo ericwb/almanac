@@ -45,6 +45,20 @@ final class SnapshotTests: XCTestCase {
         try await snap("Details", EventDetails(event: yoga))
         try await snap("Details-guests", EventDetails(event: planning))
         try await snap("Editor", EventEditor(draft: EventDraft(yoga)))
+
+        // Every row the editor has: the sample calendars hide the ones they can't keep.
+        var full = EventDraft(yoga)
+        full.setTimeZone(try XCTUnwrap(TimeZone(identifier: "America/New_York")))
+        full.recurrence = .custom
+        full.rule = RepeatRule(unit: .week, every: 2, weekdays: [2, 4], end: .after(10))
+        full.alert = .before(900)
+        full.secondAlert = .before(2700)
+        try await snap("Editor-options", EventEditor(draft: full, allFields: true, height: 900))
+        var day = EventDraft(try XCTUnwrap(model.events.events.first { $0.title == "Portland trip" }))
+        day.recurrence = .yearly
+        day.rule.end = .on(cal.adding(days: 800, to: day.start))
+        day.alert = .before(15 * 3600)
+        try await snap("Editor-all-day", EventEditor(draft: day, allFields: true, height: 760))
     }
 
     func testWeatherPanels() async throws {
