@@ -50,6 +50,8 @@ final class AppModel {
         let apply: (EKSpan) -> Void
     }
 
+    /// The window's undo manager, which Edit > Undo works on. The window hands it over.
+    @ObservationIgnored weak var undoManager: UndoManager?
     @ObservationIgnored private var finishedDraft: EventDraft?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var dayObserver: DayObserver?
@@ -215,8 +217,8 @@ final class AppModel {
         case .invitedByMe: "Other people are invited. They may be told it’s cancelled."
         case .invitedByOther: "You were invited to this event. Deleting it may decline the invitation."
         }
-        pendingChange = PendingChange(title: "Delete “\(e.title)”?", message: warning, isDelete: true, repeats: e.repeats) { [events] in
-            events.delete(e, span: $0)
+        pendingChange = PendingChange(title: "Delete “\(e.title)”?", message: warning, isDelete: true, repeats: e.repeats) { [events, weak self] in
+            events.delete(e, span: $0, undo: self?.undoManager)
         }
     }
 

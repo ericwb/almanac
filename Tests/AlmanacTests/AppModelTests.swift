@@ -24,6 +24,51 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(try event("School play").start, e.start)
     }
 
+    func testDeleteAndUndo() throws {
+        let e = try event("School play"), undo = UndoManager()
+        model.undoManager = undo
+        model.delete(e)
+        try XCTUnwrap(model.pendingChange).apply(.thisEvent)
+        XCTAssertThrowsError(try event("School play"))
+        XCTAssertEqual(undo.undoActionName, "Delete Event")
+        undo.undo()
+        XCTAssertEqual(try event("School play"), e)
+        XCTAssertTrue(undo.canRedo)
+        undo.redo()
+        XCTAssertThrowsError(try event("School play"))
+        undo.undo()
+        XCTAssertEqual(try event("School play"), e)
+    }
+
+    func testCutCanBeUndone() throws {
+        let e = try event("School play"), undo = UndoManager()
+        model.undoManager = undo
+        model.cut(e)
+        try XCTUnwrap(model.pendingChange).apply(.thisEvent)
+        XCTAssertThrowsError(try event("School play"))
+        undo.undo()
+        XCTAssertEqual(try event("School play").start, e.start)
+        XCTAssertNotNil(model.clipboard)
+    }
+
+    /// The guest list can't be written back, so there is nothing honest to offer.
+    func testDeletingAnEventWithGuestsCannotBeUndone() throws {
+        let undo = UndoManager()
+        model.undoManager = undo
+        model.delete(try event("Planning"))
+        try XCTUnwrap(model.pendingChange).apply(.thisEvent)
+        XCTAssertThrowsError(try event("Planning"))
+        XCTAssertFalse(undo.canUndo)
+    }
+
+    func testDeletingFutureEventsCannotBeUndone() throws {
+        let undo = UndoManager()
+        model.undoManager = undo
+        model.delete(try event("School play"))
+        try XCTUnwrap(model.pendingChange).apply(.futureEvents)
+        XCTAssertFalse(undo.canUndo)
+    }
+
     func testResizeCannotInvert() throws {
         let e = try event("School play")
         model.move(e, days: 0, startMinutes: 0, endMinutes: 30, undo: nil)

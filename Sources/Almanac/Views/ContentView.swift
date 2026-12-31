@@ -4,6 +4,7 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.undoManager) private var undo
 
     var body: some View {
         @Bindable var model = model
@@ -47,6 +48,7 @@ struct ContentView: View {
             ToolbarItem(placement: .primaryAction) { SearchControl() }
         }
         .onChange(of: model.mode) { model.modeChanged() }
+        .onChange(of: undo, initial: true) { model.undoManager = undo }
         .sheet(item: $model.draft, onDismiss: model.editorClosed) { EventEditor(draft: $0) }
         .sheet(isPresented: $model.showsPlacePicker) { PlacePicker() }
         .confirmationDialog(model.pendingChange?.title ?? "",
