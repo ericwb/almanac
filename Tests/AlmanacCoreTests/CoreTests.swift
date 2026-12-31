@@ -189,6 +189,79 @@ final class SwipeTests: XCTestCase {
     }
 }
 
+final class EventOptionsTests: XCTestCase {
+    private var cal: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.locale = Locale(identifier: "en_US")
+        c.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        return c
+    }
+
+    func testRepeatSummaries() {
+        XCTAssertEqual(RepeatRule(unit: .day).summary(calendar: cal), "Every day")
+        XCTAssertEqual(RepeatRule(unit: .week, every: 2, weekdays: [4, 2], end: .after(10)).summary(calendar: cal),
+                       "Every 2 weeks on Mon, Wed, 10 times")
+        XCTAssertEqual(RepeatRule(unit: .year, end: .after(1)).summary(calendar: cal), "Every year, once")
+        XCTAssertEqual(RepeatRule(unit: .month, every: 3, end: .on(Date(timeIntervalSince1970: 1_800_000_000))).summary(calendar: cal),
+                       "Every 3 months, until Jan 15, 2027")
+        // Weekdays only mean something for weekly repeats, and run in the calendar's order.
+        XCTAssertEqual(RepeatRule(unit: .month, weekdays: [2]).summary(calendar: cal), "Every month")
+        var monday = cal
+        monday.firstWeekday = 2
+        XCTAssertEqual(RepeatRule(unit: .week, weekdays: [1, 2]).summary(calendar: monday), "Every week on Mon, Sun")
+    }
+
+    func testAlertLabels() {
+        XCTAssertEqual(AlertOffset.label(900, allDay: false), "15 minutes before")
+        XCTAssertEqual(AlertOffset.label(0, allDay: false), "At time of event")
+        XCTAssertEqual(AlertOffset.label(2700, allDay: false), "45 minutes before")
+        XCTAssertEqual(AlertOffset.label(5400, allDay: false), "90 minutes before")
+        XCTAssertEqual(AlertOffset.label(3 * 3600, allDay: false), "3 hours before")
+        XCTAssertEqual(AlertOffset.label(-1800, allDay: false), "30 minutes after")
+        XCTAssertEqual(AlertOffset.label(60, allDay: false), "1 minute before")
+        // An all-day event starts at midnight: its alerts say when in the day.
+        XCTAssertEqual(AlertOffset.label(-9 * 3600, allDay: true), "On day of event (9 AM)")
+        XCTAssertEqual(AlertOffset.label(15 * 3600, allDay: true), "1 day before (9 AM)")
+        XCTAssertEqual(AlertOffset.label(0, allDay: true), "At start of event")
+        XCTAssertTrue(AlertOffset.isPreset(900, allDay: false))
+        XCTAssertFalse(AlertOffset.isPreset(900, allDay: true))
+        for allDay in [false, true] {
+            let all = AlertOffset.presets(allDay: allDay)
+            XCTAssertEqual(Set(all.map(\.before)).count, all.count)
+            XCTAssertEqual(Set(all.map(\.label)).count, all.count)
+        }
+    }
+
+    func testAlertAmounts() {
+        XCTAssertEqual(AlertOffset.split(2700).count, 45)
+        XCTAssertEqual(AlertOffset.split(2700).unit, .minutes)
+        XCTAssertEqual(AlertOffset.split(7200).count, 2)
+        XCTAssertEqual(AlertOffset.split(7200).unit, .hours)
+        XCTAssertEqual(AlertOffset.split(-172_800).count, 2)
+        XCTAssertEqual(AlertOffset.split(-172_800).unit, .days)
+        XCTAssertEqual(AlertOffset.split(0).unit, .minutes)
+        XCTAssertEqual(AlertOffset.join(45, .minutes), 2700)
+        XCTAssertEqual(AlertOffset.join(2, .days), 172_800)
+        XCTAssertEqual(AlertOffset.join(-3, .hours), 0)
+    }
+
+    func testTimeZoneList() throws {
+        let regions = ZoneList.regions(["Europe/Paris", "America/New_York", "UTC", "America/Argentina/Buenos_Aires", "Europe/London"])
+        XCTAssertEqual(regions.map(\.name), ["America", "Europe", "Other"])
+        XCTAssertEqual(regions[0].zones.map(\.place), ["Buenos Aires", "New York"])
+        XCTAssertEqual(regions[1].zones.map(\.id), ["Europe/London", "Europe/Paris"])
+        XCTAssertFalse(ZoneList.regions().isEmpty)
+
+        let la = TimeZone(identifier: "America/Los_Angeles")!, sydney = TimeZone(identifier: "Australia/Sydney")!
+        let f = ISO8601DateFormatter()
+        f.timeZone = sydney
+        let d = try XCTUnwrap(f.date(from: "2026-12-31T15:00:00-08:00"))
+        XCTAssertEqual(f.string(from: ZoneList.keepingClock(d, from: la, to: sydney)), "2026-12-31T15:00:00+11:00")
+        XCTAssertEqual(ZoneList.keepingClock(ZoneList.keepingClock(d, from: la, to: sydney), from: sydney, to: la), d)
+        XCTAssertEqual(ZoneList.keepingClock(d, from: la, to: la), d)
+    }
+}
+
 final class PageSlideTests: XCTestCase {
     func testGlideIsDroppedForReduceMotion() {
         XCTAssertEqual(PageSlide.glide(steps: 1, reduceMotion: false), 0.2)

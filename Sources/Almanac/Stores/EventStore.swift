@@ -73,8 +73,21 @@ struct EventDraft: Identifiable {
         case never = "Never", daily = "Every Day", weekly = "Every Week", biweekly = "Every 2 Weeks"
         case monthly = "Every Month", yearly = "Every Year", custom = "Custom"
         var id: Self { self }
+
+        /// What the ready-made choices stand for.
+        var preset: (unit: RepeatRule.Unit, every: Int)? {
+            switch self {
+            case .daily: (.day, 1)
+            case .weekly: (.week, 1)
+            case .biweekly: (.week, 2)
+            case .monthly: (.month, 1)
+            case .yearly: (.year, 1)
+            case .never, .custom: nil
+            }
+        }
     }
-    /// Seconds before the start; `.custom` keeps whatever alerts the event has.
+    /// Seconds before the start (negative: after). `.custom` stands for alerts the
+    /// editor can't show, such as one at a place, and keeps whatever the event has.
     enum Alert: Hashable { case none, before(TimeInterval), custom }
 
     let id = UUID()
@@ -83,8 +96,20 @@ struct EventDraft: Identifiable {
     var isAllDay = false
     var start: Date, end: Date       // for all-day events `end` is the last day, inclusive
     var calendarID: String
-    var recurrence = Repeat.never, alert = Alert.none
-    fileprivate(set) var originalRecurrence = Repeat.never, originalAlert = Alert.none
+    var recurrence = Repeat.never
+    /// The details when `recurrence` is custom, and when the repeating ends for any choice.
+    var rule = RepeatRule()
+    var alert = Alert.none, secondAlert = Alert.none
+    /// The zone the event's times are given in. Nil leaves that to the calendar,
+    /// which uses the Mac's zone for a new event.
+    var timeZone: TimeZone?
+    fileprivate(set) var originalRecurrence = Repeat.never, originalRule = RepeatRule()
+    fileprivate(set) var originalAlert = Alert.none, originalSecondAlert = Alert.none
+    fileprivate(set) var originalTimeZone: TimeZone?
+    /// The event repeats in a way the editor has no controls for ("the first Monday
+    /// of the month"). It shows as Custom, and is kept as it is unless another
+    /// choice is made.
+    fileprivate(set) var repeatIsOpaque = false
 
     init(start: Date, end: Date, isAllDay: Bool, calendarID: String) {
         self.start = start; self.end = end; self.isAllDay = isAllDay; self.calendarID = calendarID
@@ -98,37 +123,80 @@ struct EventDraft: Identifiable {
         start = e.start
         end = e.isAllDay ? e.lastInstant : e.end
         calendarID = e.calendarID
-        if let rules = e.ek?.recurrenceRules, let r = rules.first {
-            let simple = rules.count == 1 && r.recurrenceEnd == nil && (r.daysOfTheWeek?.count ?? 0) <= 1
-                && (r.daysOfTheMonth?.count ?? 0) <= 1 && (r.monthsOfTheYear?.count ?? 0) <= 1
-                && r.setPositions == nil && r.weeksOfTheYear == nil && r.daysOfTheYear == nil
-                && r.daysOfTheWeek?.first.map { $0.weekNumber == 0 } ?? true
-            switch (simple, r.frequency, r.interval) {
-            case (true, .daily, 1): recurrence = .daily
-            case (true, .weekly, 1): recurrence = .weekly
-            case (true, .weekly, 2): recurrence = .biweekly
-            case (true, .monthly, 1): recurrence = .monthly
-            case (true, .yearly, 1): recurrence = .yearly
-            default: recurrence = .custom
-            }
+        if let ek = e.ek {
+            setRepeat(from: ek.recurrenceRules ?? [], weekday: Calendar.current.component(.weekday, from: e.start))
+            (alert, secondAlert) = Alert.pair(ek.alarms)
+            if !e.isAllDay { timeZone = ek.timeZone }
         }
-        if let alarms = e.ek?.alarms, let a = alarms.first {
-            let known: [TimeInterval] = [0, 300, 900, 1800, 3600, 86_400]
-            alert = alarms.count == 1 && a.absoluteDate == nil && a.structuredLocation == nil && known.contains(-a.relativeOffset)
-                ? .before(-a.relativeOffset) : .custom
+        originalRecurrence = recurrence; originalRule = rule
+        originalAlert = alert; originalSecondAlert = secondAlert
+        originalTimeZone = timeZone
+    }
+
+    /// Reads an event's repeat rules: a ready-made choice where they amount to one,
+    /// Custom with its details where the editor can show them, Custom alone where it can't.
+    mutating func setRepeat(from rules: [EKRecurrenceRule], weekday: Int) {
+        guard !rules.isEmpty else { return }
+        guard let r = RepeatRule(rules) else {
+            recurrence = .custom
+            repeatIsOpaque = true
+            return
         }
-        originalRecurrence = recurrence; originalAlert = alert
+        rule = r
+        let plain = r.weekdays.isEmpty || r.weekdays == [weekday]
+        recurrence = Repeat.allCases.first { c in
+            c.preset.map { plain && $0.unit == r.unit && $0.every == r.every } ?? false
+        } ?? .custom
+    }
+
+    /// The repeat that the choices add up to. Nil for an event that doesn't repeat,
+    /// and for one whose repeat is being kept as it is.
+    var repeatRule: RepeatRule? {
+        switch recurrence {
+        case .never: nil
+        case .custom: repeatIsOpaque ? nil : rule
+        default: recurrence.preset.map { RepeatRule(unit: $0.unit, every: $0.every, end: rule.end) }
+        }
+    }
+
+    /// Whether the event's repeat rules need writing. They are left alone otherwise,
+    /// so one made elsewhere survives an edit to something else.
+    var repeatChanged: Bool {
+        if recurrence != originalRecurrence { return true }
+        switch recurrence {
+        case .never: return false
+        case .custom: return !repeatIsOpaque && rule != originalRule
+        default: return rule.end != originalRule.end
+        }
+    }
+
+    var alertsChanged: Bool { alert != originalAlert || secondAlert != originalSecondAlert }
+
+    /// Changes the zone and keeps the times as they read: 3 PM stays 3 PM, there.
+    /// Returns whether the start moved.
+    @discardableResult
+    mutating func setTimeZone(_ new: TimeZone) -> Bool {
+        let old = timeZone ?? .current
+        timeZone = new
+        guard !isAllDay, old.identifier != new.identifier else { return false }
+        let moved = ZoneList.keepingClock(start, from: old, to: new)
+        end = ZoneList.keepingClock(end, from: old, to: new)
+        defer { start = moved }
+        return moved != start
     }
 
     /// A draft for a new event with the same details as `e`, for Copy and Duplicate.
-    /// The copy is a single event: it doesn't repeat, and it has no guests. A simple
-    /// alert comes along; a custom one can't be rebuilt from a draft and is left off.
+    /// The copy is a single event: it doesn't repeat, and it has no guests. Its alerts
+    /// come along, unless they are of a kind that can't be rebuilt from a draft.
     static func copy(of e: CalEvent) -> EventDraft {
         var d = EventDraft(e)
         d.existing = nil
         d.recurrence = .never; d.originalRecurrence = .never
-        if d.alert == .custom { d.alert = .none }
-        d.originalAlert = .none
+        d.rule = RepeatRule(); d.originalRule = RepeatRule()
+        d.repeatIsOpaque = false
+        if d.alert == .custom { d.alert = .none; d.secondAlert = .none }
+        d.originalAlert = .none; d.originalSecondAlert = .none
+        d.originalTimeZone = nil
         return d
     }
 }
@@ -301,30 +369,18 @@ final class EventStore {
         if (e.notes ?? "") != d.notes { e.notes = d.notes }
         if e.url != url { e.url = url }
         if e.calendar?.calendarIdentifier != d.calendarID { e.calendar = ek.calendar(withIdentifier: d.calendarID) }
-        // Only touch rules and alerts the user changed, so custom ones survive.
-        if d.recurrence != d.originalRecurrence, d.recurrence != .custom {
-            let rule: EKRecurrenceRule? = switch d.recurrence {
-            case .daily: .init(recurrenceWith: .daily, interval: 1, end: nil)
-            case .weekly: .init(recurrenceWith: .weekly, interval: 1, end: nil)
-            case .biweekly: .init(recurrenceWith: .weekly, interval: 2, end: nil)
-            case .monthly: .init(recurrenceWith: .monthly, interval: 1, end: nil)
-            case .yearly: .init(recurrenceWith: .yearly, interval: 1, end: nil)
-            case .never, .custom: nil
-            }
-            e.recurrenceRules = rule.map { [$0] }
-        }
-        if d.alert != d.originalAlert {
-            switch d.alert {
-            case .none: e.alarms = nil
-            case .before(let s): e.alarms = [EKAlarm(relativeOffset: -s)]
-            case .custom: break
-            }
+        if !d.isAllDay, let zone = d.timeZone, zone.identifier != d.originalTimeZone?.identifier { e.timeZone = zone }
+        // Only touch rules and alerts the user changed, so ones made elsewhere survive.
+        if d.repeatChanged { e.recurrenceRules = d.repeatRule.map { [$0.ek] } }
+        if d.alertsChanged, d.alert != .custom {
+            let alarms = EventDraft.Alert.alarms(d.alert, d.secondAlert)
+            e.alarms = alarms.isEmpty ? nil : alarms
         }
         guard commit(e, { try ek.save(e, span: span, commit: true) }) else { return false }
         if isNew {
             let name = name ?? "New Event", made = Self.convert(e)
             register(undo, name) { $0.remove(made, span: .thisEvent, whole: true, undo: $1, name: name) }
-        } else if let before, span == .thisEvent, d.recurrence == d.originalRecurrence {
+        } else if let before, span == .thisEvent, !d.repeatChanged {
             let name = name ?? "Edit Event"
             register(undo, name) { $0.revert(e, to: before, undo: $1, name: name) }
         }
