@@ -23,8 +23,16 @@ struct BarLabel: View {
                 Image(systemName: symbol).foregroundStyle(Color(nsColor: event.color)).accessibilityHidden(true)
             }
             Text(event.title).foregroundStyle(event.color.eventText).lineLimit(1)
+            if event.hasCall { CallIcon().foregroundStyle(event.color.eventText) }
         }
         .font(.system(size: 11, weight: .medium))
+    }
+}
+
+/// Marks an event that has a video call to join, as Calendar does.
+struct CallIcon: View {
+    var body: some View {
+        Image(systemName: "video.fill").font(.system(size: 9)).accessibilityLabel("Video call")
     }
 }
 

@@ -112,6 +112,22 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(undo.canUndo)
     }
 
+    func testEventsWithACallLinkAreMarked() throws {
+        XCTAssertTrue(try event("Stand-up").hasCall, "link in the URL")
+        XCTAssertTrue(try event("Planning").hasCall, "link in the notes")
+        XCTAssertFalse(try event("School play").hasCall)
+
+        // Follows the event as it is edited.
+        var d = EventDraft(try event("School play"))
+        d.notes = "https://teams.microsoft.com/l/meetup-join/19%3ameeting"
+        model.save(d)
+        XCTAssertTrue(try event("School play").hasCall)
+        d = EventDraft(try event("School play"))
+        d.notes = "Programme: https://example.com/play"
+        model.save(d)
+        XCTAssertFalse(try event("School play").hasCall, "an ordinary link is not a call")
+    }
+
     func testResizeCannotInvert() throws {
         let e = try event("School play")
         model.move(e, days: 0, startMinutes: 0, endMinutes: 30, undo: nil)

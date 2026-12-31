@@ -41,10 +41,14 @@ enum DemoData {
         allDay("Sam’s Birthday", "birthdays", cal.adding(days: 3, to: week), kind: .birthday)
         for i in out.indices {
             switch out[i].title {
-            case "Planning": out[i].guests = .invitedByMe; out[i].attendees = ["Sam", "Alex"]
+            case "Planning":
+                out[i].guests = .invitedByMe; out[i].attendees = ["Sam", "Alex"]
+                out[i].notes = "Agenda in the team folder.\nJoin: https://meet.google.com/abc-defg-hij"
+            case "Stand-up": out[i].url = URL(string: "https://zoom.us/j/1234567890")
             case "Design review": out[i].guests = .invitedByOther; out[i].attendees = ["Priya", "Sam"]
             default: break
             }
+            out[i].findCall()
         }
         let y = cal.component(.year, from: .now)
         for yy in (y - 1)...(y + 1) {

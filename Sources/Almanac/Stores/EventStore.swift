@@ -26,6 +26,9 @@ struct CalEvent: Identifiable, Equatable {
     var attendees: [String] = []
     var kind = Kind.standard
     var guests = Guests.none
+    /// Whether the event has a link for joining a video call. Worked out once,
+    /// when the event is loaded, since the grids ask for every event they draw.
+    private(set) var hasCall = false
     var ek: EKEvent?
 
     var repeats: Bool { ek?.hasRecurrenceRules ?? false }
@@ -46,6 +49,11 @@ struct CalEvent: Identifiable, Equatable {
         let words = ["holiday", "feiertag", "férié", "festivo", "festivi", "feriado", "feestdag",
                      "helgdag", "helligdag", "祝日", "节假日", "節假日", "공휴일"]
         return !writable && words.contains { title.localizedCaseInsensitiveContains($0) }
+    }
+
+    /// Looks for a video call link, after the URL, location or notes have been set.
+    mutating func findCall() {
+        hasCall = EventLinks.meeting(url: url, location: location, notes: notes) != nil
     }
 
     /// The last moment that belongs to the event (ends are exclusive).
@@ -222,13 +230,15 @@ final class EventStore {
     }
 
     private static func convert(_ e: EKEvent) -> CalEvent {
-        CalEvent(id: "\(e.calendarItemIdentifier)@\(e.startDate.timeIntervalSince1970)",
+        var event = CalEvent(id: "\(e.calendarItemIdentifier)@\(e.startDate.timeIntervalSince1970)",
                  title: e.title?.isEmpty == false ? e.title : "New Event",
                  start: e.startDate, end: max(e.startDate, e.endDate), isAllDay: e.isAllDay,
                  calendarID: e.calendar?.calendarIdentifier ?? "", color: e.calendar?.color ?? .systemBlue,
                  editable: e.calendar?.allowsContentModifications ?? false,
                  location: e.location ?? "", notes: e.notes ?? "", url: e.url,
                  attendees: (e.attendees ?? []).compactMap(\.name), kind: kind(of: e), guests: guests(of: e), ek: e)
+        event.findCall()
+        return event
     }
 
     private static func guests(of e: EKEvent) -> CalEvent.Guests {
@@ -263,6 +273,7 @@ final class EventStore {
                              start: start, end: end, isAllDay: d.isAllDay, calendarID: c.id, color: c.color, editable: true)
             e.location = d.location; e.notes = d.notes; e.url = url
             e.attendees = d.existing?.attendees ?? []; e.guests = d.existing?.guests ?? .none
+            e.findCall()
             demoEvents.removeAll { $0.id == e.id }
             demoEvents.append(e)
             fetch()
