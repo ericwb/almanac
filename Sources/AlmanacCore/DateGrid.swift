@@ -66,7 +66,8 @@ public struct DayKey: Hashable, Comparable, Codable, Sendable {
 
     public init?(_ iso: some StringProtocol) {
         let p = iso.prefix(10).split(separator: "-").compactMap { Int($0) }
-        guard p.count == 3 else { return nil }
+        // Keys come from the weather service and from cache files, so don't trust the numbers.
+        guard p.count == 3, (1...12).contains(p[1]), (1...31).contains(p[2]) else { return nil }
         self.init(year: p[0], month: p[1], day: p[2])
     }
 
@@ -79,6 +80,6 @@ public struct DayKey: Hashable, Comparable, Codable, Sendable {
     /// 1...366 on a leap-year scale, so the same date always has the same ordinal.
     var ordinal: Int {
         let before = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335]
-        return before[month - 1] + day
+        return before[min(max(month, 1), 12) - 1] + min(max(day, 1), 31)
     }
 }
