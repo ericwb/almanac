@@ -52,6 +52,9 @@ struct EventSelection: ViewModifier {
             .contextMenu {
                 Button("Get Info") { model.highlighted = event.id; model.selection = anchor }
                 Button("Edit…") { model.draft = EventDraft(event) }.disabled(!event.editable)
+                if let meeting = EventLinks.meeting(url: event.url, location: event.location, notes: event.notes) {
+                    Button("Join \(meeting.service) Meeting") { NSWorkspace.shared.open(meeting.url) }
+                }
                 Divider()
                 Menu("Calendar") {
                     ForEach(model.events.writableCalendars) { c in
@@ -88,9 +91,19 @@ struct EventDetails: View {
                 Spacer()
                 Circle().fill(Color(nsColor: event.color)).frame(width: 10, height: 10)
             }
-            if !event.location.isEmpty { Text(event.location).foregroundStyle(.secondary).textSelection(.enabled) }
+            let meeting = EventLinks.meeting(url: event.url, location: event.location, notes: event.notes)
+            // Links in the location and notes can be clicked; only web links are made.
+            if !event.location.isEmpty {
+                Text(EventLinks.linked(event.location)).foregroundStyle(.secondary).textSelection(.enabled)
+            }
             Divider()
             Text(when)
+            if let meeting {
+                Button { NSWorkspace.shared.open(meeting.url) } label: {
+                    Label("Join \(meeting.service) Meeting", systemImage: "video.fill")
+                }
+                .help(meeting.url.absoluteString)
+            }
             if event.repeats { Label("Repeats", systemImage: "repeat").foregroundStyle(.secondary) }
             WeatherBadge(date: event.start, large: true)
             if !event.attendees.isEmpty {
@@ -98,12 +111,12 @@ struct EventDetails: View {
                       systemImage: "person.2").foregroundStyle(.secondary)
             }
             // Event text can come from anyone who sends an invitation: only open web links.
-            if let url = event.url, ["http", "https"].contains(url.scheme?.lowercased()) {
+            if let url = event.url, url != meeting?.url, ["http", "https"].contains(url.scheme?.lowercased()) {
                 Link(url.absoluteString, destination: url).lineLimit(1).truncationMode(.middle)
             }
             if !event.notes.isEmpty {
                 Divider()
-                ScrollView { Text(verbatim: event.notes).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
+                ScrollView { Text(EventLinks.linked(event.notes)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
                     .frame(maxHeight: 140)
                     .fixedSize(horizontal: false, vertical: true)
             }
