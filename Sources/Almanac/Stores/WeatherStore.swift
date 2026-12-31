@@ -57,20 +57,29 @@ final class WeatherStore {
         if place == nil { status = .needsPlace }
     }
 
-    func locate() async {
+    /// Switches to the current location. Returns false, leaving the place as it was,
+    /// if the location can't be had (Location Services off or denied, no fix).
+    @discardableResult
+    func locate() async -> Bool {
+        let wasCurrent = usesCurrentLocation
         usesCurrentLocation = true
         if place == nil { status = .loading }
         do {
             let p = try await locator.locate()
-            guard usesCurrentLocation else { return }
+            // A city chosen while this was waiting wins.
+            guard usesCurrentLocation else { return true }
             // Ignore jitter: a few kilometres doesn't change the weather, but would reload it all.
             if let old = place, abs(old.latitude - p.latitude) < 0.05, abs(old.longitude - p.longitude) < 0.05 {
                 await refreshIfStale()
             } else {
                 await use(p)
             }
+            return true
         } catch {
+            // Don't claim to follow the current location when a chosen city is still showing.
+            if !wasCurrent { usesCurrentLocation = false }
             if place == nil { status = .needsPlace }
+            return false
         }
     }
 
