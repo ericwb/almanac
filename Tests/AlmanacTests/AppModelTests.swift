@@ -24,6 +24,45 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(try event("School play").start, e.start)
     }
 
+    func testEditMenuFollowsTheSelection() throws {
+        for key in [AppModel.EventKey.cut, .copy, .paste, .duplicate, .delete] {
+            XCTAssertFalse(model.can(key), "nothing selected, nothing copied")
+        }
+        model.highlighted = try event("School play").id
+        XCTAssertTrue(model.can(.cut) && model.can(.copy) && model.can(.duplicate) && model.can(.delete))
+        XCTAssertFalse(model.can(.paste))
+        model.perform(.copy)
+        XCTAssertTrue(model.can(.paste))
+
+        // A holiday can be copied, but not removed.
+        model.highlighted = try XCTUnwrap(model.events.events.first { !$0.editable }).id
+        XCTAssertTrue(model.can(.copy) && model.can(.duplicate))
+        XCTAssertFalse(model.can(.cut) || model.can(.delete))
+        XCTAssertFalse(model.perform(.delete))
+        XCTAssertNil(model.pendingChange)
+
+        // Paste needs no selection.
+        model.highlighted = nil
+        XCTAssertTrue(model.can(.paste))
+        XCTAssertFalse(model.can(.copy))
+    }
+
+    func testEditMenuActions() throws {
+        let delegate = AppDelegate()
+        delegate.model = model
+        XCTAssertEqual(AppDelegate.key(for: #selector(AppDelegate.cut(_:))), .cut)
+        XCTAssertEqual(AppDelegate.key(for: #selector(AppDelegate.copy(_:))), .copy)
+        XCTAssertEqual(AppDelegate.key(for: #selector(AppDelegate.paste(_:))), .paste)
+        XCTAssertEqual(AppDelegate.key(for: #selector(AppDelegate.delete(_:))), .delete)
+        XCTAssertNil(AppDelegate.key(for: #selector(NSText.selectAll(_:))))
+        // With no calendar window in front, as in a test run, the items stay off.
+        model.highlighted = try event("School play").id
+        let item = NSMenuItem(title: "Copy", action: #selector(AppDelegate.copy(_:)), keyEquivalent: "c")
+        XCTAssertFalse(delegate.validateMenuItem(item))
+        delegate.copy(nil)
+        XCTAssertNil(model.clipboard)
+    }
+
     func testResizeCannotInvert() throws {
         let e = try event("School play")
         model.move(e, days: 0, startMinutes: 0, endMinutes: 30, undo: nil)

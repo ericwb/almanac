@@ -301,32 +301,41 @@ final class AppModel {
 
     /// Whether a key press in `window` is meant for the calendar: not while text is being
     /// edited (where the same keys cut, copy and paste text), and not behind a sheet or dialog.
-    private func keysGoToEvents(in window: NSWindow?) -> Bool {
+    func keysGoToEvents(in window: NSWindow?) -> Bool {
         guard let window, window === NSApp.mainWindow, window.attachedSheet == nil,
               draft == nil, pendingChange == nil else { return false }
         return !(window.firstResponder is NSText)
+    }
+
+    /// The event that is selected, if it is still there.
+    var highlightedEvent: CalEvent? {
+        highlighted.flatMap { id in events.events.first { $0.id == id } }
+    }
+
+    /// Whether there is anything for the key to do: this is also what enables the
+    /// Edit menu's items.
+    func can(_ key: EventKey) -> Bool {
+        switch key {
+        case .paste: clipboard != nil
+        case .copy, .duplicate: highlightedEvent != nil
+        case .cut, .delete: highlightedEvent?.editable == true
+        }
     }
 
     /// Carries out a key on the selected event. Returns false if there was nothing for
     /// it to do, so the key press is passed on.
     @discardableResult
     func perform(_ key: EventKey) -> Bool {
-        let event = highlighted.flatMap { id in events.events.first { $0.id == id } }
+        guard can(key) else { return false }
+        let event = highlightedEvent
         switch (key, event) {
-        case (.paste, _):
-            // On the selected event's day, or the day being viewed if none is selected.
-            guard clipboard != nil else { return false }
-            paste(on: event?.start ?? date)
-        case (.copy, let e?):
-            copy(e)
-        case (.duplicate, let e?):
-            duplicate(e)
-        case (.cut, let e?) where e.editable:
-            cut(e)
-        case (.delete, let e?) where e.editable:
-            delete(e)
-        default:
-            return false
+        // On the selected event's day, or the day being viewed if none is selected.
+        case (.paste, _): paste(on: event?.start ?? date)
+        case (.copy, let e?): copy(e)
+        case (.duplicate, let e?): duplicate(e)
+        case (.cut, let e?): cut(e)
+        case (.delete, let e?): delete(e)
+        default: return false
         }
         return true
     }
