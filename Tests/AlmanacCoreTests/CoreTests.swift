@@ -78,6 +78,51 @@ final class LayoutTests: XCTestCase {
     }
 }
 
+final class SwipeTests: XCTestCase {
+    /// Feeds one gesture: began, the given movements, ended. Returns every step it produced.
+    private func swipe(_ t: inout SwipeTracker, _ moves: [(Double, Double)], at time: TimeInterval = 0) -> [Int] {
+        var out = [t.feed(dx: 0, dy: 0, phase: .began, time: time)]
+        for (i, m) in moves.enumerated() {
+            out.append(t.feed(dx: m.0, dy: m.1, phase: .changed, time: time + Double(i) * 0.01))
+        }
+        out.append(t.feed(dx: 0, dy: 0, phase: .ended, time: time + 1))
+        return out.filter { $0 != 0 }
+    }
+
+    func testOneSwipeIsOneStepInTheRightDirection() {
+        var t = SwipeTracker()
+        // Content moving left shows what comes next.
+        XCTAssertEqual(swipe(&t, Array(repeating: (-20, 0), count: 30)), [1])
+        XCTAssertEqual(swipe(&t, Array(repeating: (20, 1), count: 30)), [-1])
+    }
+
+    func testShortOrVerticalMovementDoesNothing() {
+        var t = SwipeTracker()
+        XCTAssertEqual(swipe(&t, [(-20, 0), (-20, 0)]), [])
+        XCTAssertEqual(swipe(&t, Array(repeating: (-3, -30), count: 40)), [])
+        // Diagonal: not clearly sideways.
+        XCTAssertEqual(swipe(&t, Array(repeating: (-20, 15), count: 20)), [])
+    }
+
+    func testMomentumAfterLiftingDoesNotStepAgain() {
+        var t = SwipeTracker()
+        XCTAssertEqual(swipe(&t, Array(repeating: (-30, 0), count: 5)), [1])
+        for i in 0..<50 {
+            XCTAssertEqual(t.feed(dx: -40, dy: 0, phase: .momentum, time: 2 + Double(i) * 0.01), 0)
+        }
+        // The next real swipe works straight away.
+        XCTAssertEqual(swipe(&t, Array(repeating: (-30, 0), count: 5), at: 3), [1])
+    }
+
+    func testWheelWithoutGesturesStepsOncePerBurst() {
+        var t = SwipeTracker()
+        let first = (0..<10).map { t.feed(dx: -20, dy: 0, phase: .none, time: Double($0) * 0.05) }
+        XCTAssertEqual(first.filter { $0 != 0 }, [1])
+        let second = (0..<10).map { t.feed(dx: 20, dy: 0, phase: .none, time: 5 + Double($0) * 0.05) }
+        XCTAssertEqual(second.filter { $0 != 0 }, [-1])
+    }
+}
+
 final class WeatherTests: XCTestCase {
     func testParseSkipsNullsAndMarksSource() throws {
         let json = """
