@@ -50,18 +50,19 @@ struct ConditionIcon: View {
 }
 
 /// Compact weather for one day: icon, high, low. Typical (not forecast) values are muted.
-/// Clicking it opens the fuller forecast for the place, unless `linked` is off.
+/// Clicking it shows the day's weather in full, in a popover, unless `linked` is off.
 struct WeatherBadge: View {
     @Environment(AppModel.self) private var model
     let date: Date
     var large = false
     var dimmed = false
     var linked = true
+    @State private var showsDetails = false
 
     var body: some View {
         if let w = model.weather.day(date) {
             let unit = model.weather.unit, typical = w.source == .typical
-            let link = linked && model.weather.detailsURL != nil
+            let link = linked
             ViewThatFits(in: .horizontal) {
                 content(w, unit, showLow: true)
                 content(w, unit, showLow: false)
@@ -69,14 +70,23 @@ struct WeatherBadge: View {
             }
             .font(.system(size: large ? 13 : 11).monospacedDigit())
             .opacity(dimmed ? 0.5 : typical ? 0.75 : 1)
-            .help(w.summary(unit) + (link ? ". Click for the full forecast." : ""))
+            .help(w.summary(unit) + (link ? ". Click for details." : ""))
             .contentShape(Rectangle())
-            .gesture(TapGesture().onEnded { model.weather.openDetails() }, including: link ? .all : .none)
+            .gesture(TapGesture().onEnded { showsDetails = true }, including: link ? .all : .none)
             .pointerStyle(link ? .link : .default)
+            .popover(isPresented: $showsDetails, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(date, format: .dateTime.weekday(.wide).month(.wide).day()).font(.headline)
+                    DayWeatherPanel(date: date)
+                }
+                .padding(16)
+                .frame(width: 290)
+                .fixedSize(horizontal: false, vertical: true)
+            }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(w.summary(unit))
-            .accessibilityAddTraits(link ? .isLink : [])
-            .accessibilityAction { if link { model.weather.openDetails() } }
+            .accessibilityAddTraits(link ? .isButton : [])
+            .accessibilityAction { if link { showsDetails = true } }
         }
     }
 
@@ -209,10 +219,10 @@ struct SettingsView: View {
                 Text("Celsius").tag(TemperatureUnit.celsius)
             }
             .pickerStyle(.radioGroup)
-            Picker("Weather details:", selection: $weather.detailsSite) {
+            Picker("Full forecast link:", selection: $weather.detailsSite) {
                 ForEach(WeatherSite.allCases) { Text($0.title).tag($0) }
             }
-            .help("Where clicking the weather opens the full forecast")
+            .help("Where the “Full Forecast” link in the weather details goes")
             LabeledContent("Location:") { Text(weather.place?.name ?? "Not set") }
             Text("Change the location by clicking its name above the calendar. Muted weather shows what’s typical for a date, averaged from the last five years.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
