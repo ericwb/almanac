@@ -171,7 +171,7 @@ struct EventEditor: View {
                     DatePicker("Ends", selection: $draft.end, in: draft.start..., displayedComponents: components)
                     if let w = model.weather.day(draft.start) {
                         LabeledContent("Weather") {
-                            HStack { WeatherBadge(date: draft.start); Text(w.source == .typical ? "Typical" : w.condition.label).foregroundStyle(.secondary) }
+                            HStack { WeatherBadge(date: draft.start, linked: false); Text(w.source == .typical ? "Typical" : w.condition.label).foregroundStyle(.secondary) }
                         }
                     }
                 }

@@ -50,15 +50,18 @@ struct ConditionIcon: View {
 }
 
 /// Compact weather for one day: icon, high, low. Typical (not forecast) values are muted.
+/// Clicking it opens the fuller forecast for the place, unless `linked` is off.
 struct WeatherBadge: View {
     @Environment(AppModel.self) private var model
     let date: Date
     var large = false
     var dimmed = false
+    var linked = true
 
     var body: some View {
         if let w = model.weather.day(date) {
             let unit = model.weather.unit, typical = w.source == .typical
+            let link = linked && model.weather.detailsURL != nil
             ViewThatFits(in: .horizontal) {
                 content(w, unit, showLow: true)
                 content(w, unit, showLow: false)
@@ -66,9 +69,14 @@ struct WeatherBadge: View {
             }
             .font(.system(size: large ? 13 : 11).monospacedDigit())
             .opacity(dimmed ? 0.5 : typical ? 0.75 : 1)
-            .help(w.summary(unit))
+            .help(w.summary(unit) + (link ? ". Click for the full forecast." : ""))
+            .contentShape(Rectangle())
+            .gesture(TapGesture().onEnded { model.weather.openDetails() }, including: link ? .all : .none)
+            .pointerStyle(link ? .link : .default)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(w.summary(unit))
+            .accessibilityAddTraits(link ? .isLink : [])
+            .accessibilityAction { if link { model.weather.openDetails() } }
         }
     }
 
@@ -201,6 +209,10 @@ struct SettingsView: View {
                 Text("Celsius").tag(TemperatureUnit.celsius)
             }
             .pickerStyle(.radioGroup)
+            Picker("Weather details:", selection: $weather.detailsSite) {
+                ForEach(WeatherSite.allCases) { Text($0.title).tag($0) }
+            }
+            .help("Where clicking the weather opens the full forecast")
             LabeledContent("Location:") { Text(weather.place?.name ?? "Not set") }
             Text("Change the location by clicking its name above the calendar. Muted weather shows what’s typical for a date, averaged from the last five years.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

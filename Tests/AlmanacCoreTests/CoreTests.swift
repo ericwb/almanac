@@ -303,6 +303,17 @@ final class WeatherTests: XCTestCase {
         XCTAssertNil(c.typical(for: DayKey("2027-07-01")!))
     }
 
+    func testWeatherDetailLinks() {
+        // Rounded to two decimals, with a point whatever the user's locale.
+        XCTAssertEqual(WeatherSite.weatherChannel.url(latitude: 37.3229978, longitude: -122.0321823)?.absoluteString,
+                       "https://weather.com/weather/tenday/l/37.32,-122.03")
+        XCTAssertEqual(WeatherSite.yr.url(latitude: -33.8688, longitude: 151.2093)?.absoluteString,
+                       "https://www.yr.no/en/forecast/daily-table/-33.87,151.21")
+        XCTAssertEqual(WeatherSite.weatherApp.url(latitude: 1, longitude: 2)?.scheme, "weather")
+        XCTAssertEqual(Set(WeatherSite.allCases.map(\.title)).count, WeatherSite.allCases.count)
+        XCTAssertEqual(WeatherSite(rawValue: "weatherChannel"), .weatherChannel)
+    }
+
     func testRetryDelayGrowsThenLevelsOff() {
         XCTAssertEqual(RetryDelay.seconds(afterFailures: 0), 0)
         XCTAssertEqual((1...7).map { RetryDelay.seconds(afterFailures: $0) }, [60, 120, 300, 900, 1800, 1800, 1800])
