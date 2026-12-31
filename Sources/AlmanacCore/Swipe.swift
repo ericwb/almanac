@@ -52,8 +52,9 @@ public struct SwipeTracker {
 }
 
 /// Follows a two-finger swipe so a row of days can move with the fingers and then
-/// settle on a whole number of steps. A step is one day's width in the Week view (so a
-/// swipe can come to rest on any day) and the full width in the Day view.
+/// settle on a whole number of steps. A step is one day's width in the Week view and the
+/// full width in the Day view. As in Calendar, a slow swipe in the Week view goes day by
+/// day, resting on whichever day the fingers left it at, and a quick one goes a week.
 public struct PageSlide {
     public enum Outcome: Equatable, Sendable {
         /// Not a sideways swipe: leave the event for whatever else wants it.
@@ -71,14 +72,17 @@ public struct PageSlide {
     private var axis = Axis.undecided
     private var x = 0.0, y = 0.0
     private var offset = 0.0
-    /// Recent sideways speed, in points per event, to tell a flick from a slow drag.
+    /// Recent sideways speed, in points per second, to tell a quick swipe from a slow drag.
     private var speed = 0.0
+    private var last = 0.0
     private var swallowMomentum = false
 
     public init() {}
 
-    /// `unit` is the width of one step and `limit` the furthest one swipe may move, both in points.
-    public mutating func feed(dx: Double, dy: Double, phase: SwipeTracker.Phase, unit: Double, limit: Double) -> Outcome {
+    /// `unit` is the width of one step and `limit` the furthest one swipe may move, both in
+    /// points; `time` is when the event happened, in seconds.
+    public mutating func feed(dx: Double, dy: Double, phase: SwipeTracker.Phase, time: TimeInterval,
+                              unit: Double, limit: Double) -> Outcome {
         switch phase {
         case .none:
             return .ignore
@@ -88,31 +92,44 @@ public struct PageSlide {
         case .began:
             axis = .undecided
             x = 0; y = 0; offset = 0; speed = 0
+            last = time
             swallowMomentum = false
-            return move(dx, dy, limit)
+            return move(dx, dy, time, limit)
         case .changed:
-            return move(dx, dy, limit)
+            return move(dx, dy, time, limit)
         case .ended:
             guard axis == .sideways else { axis = .undecided; return .ignore }
             axis = .undecided
             swallowMomentum = true
             guard unit > 0 else { return .settle(steps: 0) }
-            // A swipe still moving when the fingers lift carries on a little.
-            let projected = offset + speed * 10
-            // A step counts once it is a good third of the way across.
-            var steps = Int((abs(projected) / unit + 0.65).rounded(.down))
-            var later = projected < 0
-            // A quick flick always moves at least one step, however wide a step is.
-            if steps == 0, abs(speed) >= 4, offset != 0, (speed < 0) == (offset < 0) {
-                steps = 1
-                later = offset < 0
+            // The most one swipe moves: a week in the Week view, one page in the Day view.
+            let full = max(1, Int((limit / unit).rounded()))
+            let moving = offset != 0 && (speed < 0) == (offset < 0)
+            // A quick swipe, still travelling fast as the fingers lift, goes the whole way:
+            // a week on or back.
+            if moving, abs(speed) >= (full == 1 ? Self.brisk : Self.quick) {
+                return .settle(steps: offset < 0 ? full : -full)
             }
-            steps = min(steps, max(1, Int((limit / unit).rounded())))
-            return .settle(steps: later ? steps : -steps)
+            // A slow one stays where the fingers left it, on the nearest day. (A single
+            // page turns once it is a good third of the way across.)
+            var steps = min(Int((abs(offset) / unit + (full == 1 ? 0.65 : 0.5)).rounded(.down)), full)
+            // A brisk nudge that didn't get that far still moves a day.
+            if steps == 0, moving, abs(speed) >= Self.brisk { steps = 1 }
+            return .settle(steps: offset < 0 ? steps : -steps)
         }
     }
 
-    private mutating func move(_ dx: Double, _ dy: Double, _ limit: Double) -> Outcome {
+    /// Speeds as the fingers lift, in points per second, averaged over the last few events.
+    /// A deliberate drag is a few hundred; a flick is well over a thousand. These are
+    /// judgements about feel, and the first thing to adjust if it is off.
+    static let brisk = 300.0, quick = 1200.0
+
+    private mutating func move(_ dx: Double, _ dy: Double, _ time: TimeInterval, _ limit: Double) -> Outcome {
+        // Per second, so it means the same whatever rate the trackpad reports at. An
+        // event with no usable gap before it is treated as one frame on.
+        let gap = time - last
+        let rate = dx / (gap > 0.001 && gap < 0.1 ? gap : 1.0 / 60)
+        last = time
         switch axis {
         case .vertical:
             return .ignore
@@ -121,14 +138,14 @@ public struct PageSlide {
             if abs(x) >= 6, abs(x) > 1.5 * abs(y) {
                 axis = .sideways
                 offset = clamp(x, limit)
-                speed = dx
+                speed = rate
                 return .slide(offset)
             }
             if abs(y) >= 6 { axis = .vertical }
             return .ignore
         case .sideways:
             offset = clamp(offset + dx, limit)
-            speed = 0.6 * speed + 0.4 * dx
+            speed = 0.6 * speed + 0.4 * rate
             return .slide(offset)
         }
     }
