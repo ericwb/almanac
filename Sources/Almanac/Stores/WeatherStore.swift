@@ -51,6 +51,16 @@ final class WeatherStore {
         if demo, place == nil { place = Place(name: "San Francisco", latitude: 37.77, longitude: -122.42) }
     }
 
+    /// Shows a forecast response without asking the service for one, so that
+    /// previews and screenshots have weather in them.
+    func show(forecast data: Data) throws {
+        let parsed = try OpenMeteo.parse(data, today: DayKey(.now, calendar: .current))
+        recent = parsed.days
+        hours = parsed.hours
+        updated = .now
+        status = .ready
+    }
+
     // MARK: Reading
 
     /// Best available weather for a day: forecast or record first, then what's typical.

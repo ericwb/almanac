@@ -47,7 +47,21 @@ jobs:
       - name: Test
         # Runs natively on the runner; the x86_64 job cross-compiles the app.
         if: matrix.arch == 'arm64'
-        run: swift test
+        env:
+          # The tests draw the app's views here: see SnapshotTests.
+          SNAPSHOT_DIR: ${{ runner.temp }}/screenshots
+        run: |
+          mkdir -p "$SNAPSHOT_DIR"
+          swift test
+
+      - name: Upload screenshots
+        if: matrix.arch == 'arm64' && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Almanac-screenshots
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Build
         env:
