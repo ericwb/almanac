@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MonthView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var offset: CGFloat = 0
     @State private var settle: Task<Void, Never>?
     static let rows = 6
@@ -46,7 +47,8 @@ struct MonthView: View {
         settle = Task {
             try? await Task.sleep(for: .milliseconds(140))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.18)) {
+            // The rows follow the scroll either way; Reduce Motion drops the glide onto a row.
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                 if offset > rowHeight / 2 { model.scrollMonth(weeks: -1); offset -= rowHeight }
                 if offset < -rowHeight / 2 { model.scrollMonth(weeks: 1); offset += rowHeight }
                 offset = 0

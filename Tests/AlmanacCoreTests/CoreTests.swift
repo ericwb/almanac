@@ -190,6 +190,13 @@ final class SwipeTests: XCTestCase {
 }
 
 final class PageSlideTests: XCTestCase {
+    func testGlideIsDroppedForReduceMotion() {
+        XCTAssertEqual(PageSlide.glide(steps: 1, reduceMotion: false), 0.2)
+        XCTAssertEqual(PageSlide.glide(steps: 0, reduceMotion: false), 0.2, "back to where it was")
+        XCTAssertEqual(PageSlide.glide(steps: -7, reduceMotion: false), 0.3)
+        for steps in [-7, -1, 0, 1, 7] { XCTAssertEqual(PageSlide.glide(steps: steps, reduceMotion: true), 0) }
+    }
+
     /// Feeds one gesture and returns everything it produced.
     /// Events arrive `rate` times a second.
     private func gesture(_ p: inout PageSlide, _ moves: [(Double, Double)], unit: Double, limit: Double,

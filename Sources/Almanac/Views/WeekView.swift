@@ -4,6 +4,7 @@ import SwiftUI
 /// Hour grid for one or more days: the Week view, and the left side of Day.
 struct WeekView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let days: [Date]
     var showsHeader = true
 
@@ -57,21 +58,27 @@ struct WeekView: View {
         guard !settling else { return }
         settling = true
         sliding = true
-        // A week's jump has further to go than a day's, so give it a little longer.
-        let time = abs(steps) > 1 ? 0.3 : 0.2
+        let time = PageSlide.glide(steps: steps, reduceMotion: reduceMotion)
+        // The days still follow the fingers, as scrolling does; it is the glide after
+        // they lift that Reduce Motion drops.
+        guard time > 0 else { land(steps); return }
         withAnimation(.easeOut(duration: time)) { slide = CGFloat(-steps) * unit }
         Task {
             try? await Task.sleep(for: .milliseconds(Int(time * 1000) + 20))
-            // Swap days and drop the offset together, unanimated, so nothing appears to move.
-            var now = Transaction()
-            now.disablesAnimations = true
-            withTransaction(now) {
-                if steps != 0 { model.swipe(days: steps) }
-                slide = 0
-                sliding = false
-            }
-            settling = false
+            land(steps)
         }
+    }
+
+    /// Swaps the days and drops the offset together, unanimated, so nothing appears to move.
+    private func land(_ steps: Int) {
+        var now = Transaction()
+        now.disablesAnimations = true
+        withTransaction(now) {
+            if steps != 0 { model.swipe(days: steps) }
+            slide = 0
+            sliding = false
+        }
+        settling = false
     }
 
     // MARK: Header
