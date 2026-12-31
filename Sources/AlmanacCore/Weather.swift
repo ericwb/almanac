@@ -47,12 +47,32 @@ public struct DayWeather: Codable, Equatable, Sendable {
     public var precipitationChance: Int?      // %
     public var sunrise: String?, sunset: String?   // "HH:mm" at the place
     public var source: Source
+    // Further detail, where the service has it (forecast and recent days).
+    public var feelsHigh: Double?, feelsLow: Double?   // °C
+    public var windMax: Double?                         // km/h
+    public var uvIndex: Double?
+    public var precipitation: Double?                   // mm
 
     public init(condition: Condition, high: Double, low: Double, precipitationChance: Int? = nil,
-                sunrise: String? = nil, sunset: String? = nil, source: Source) {
+                sunrise: String? = nil, sunset: String? = nil, source: Source,
+                feelsHigh: Double? = nil, feelsLow: Double? = nil, windMax: Double? = nil,
+                uvIndex: Double? = nil, precipitation: Double? = nil) {
         self.condition = condition; self.high = high; self.low = low
         self.precipitationChance = precipitationChance
         self.sunrise = sunrise; self.sunset = sunset; self.source = source
+        self.feelsHigh = feelsHigh; self.feelsLow = feelsLow; self.windMax = windMax
+        self.uvIndex = uvIndex; self.precipitation = precipitation
+    }
+
+    /// The usual name for a UV index: "Low" up to 2, then Moderate, High, Very high, Extreme.
+    public static func uvLabel(_ index: Double) -> String {
+        switch index.rounded() {
+        case ..<3: "Low"
+        case ..<6: "Moderate"
+        case ..<8: "High"
+        case ..<11: "Very high"
+        default: "Extreme"
+        }
     }
 }
 
@@ -74,6 +94,11 @@ public enum OpenMeteo {
             let precipitation_probability_max: [Int?]?
             let sunrise: [String?]?
             let sunset: [String?]?
+            let apparent_temperature_max: [Double?]?
+            let apparent_temperature_min: [Double?]?
+            let wind_speed_10m_max: [Double?]?
+            let uv_index_max: [Double?]?
+            let precipitation_sum: [Double?]?
         }
         struct Hourly: Decodable {
             let time: [String]
@@ -106,7 +131,10 @@ public enum OpenMeteo {
                 precipitationChance: past ? nil : at(d.precipitation_probability_max, i),
                 sunrise: at(d.sunrise, i).map { String($0.suffix(5)) },
                 sunset: at(d.sunset, i).map { String($0.suffix(5)) },
-                source: past ? .observed : .forecast)
+                source: past ? .observed : .forecast,
+                feelsHigh: at(d.apparent_temperature_max, i), feelsLow: at(d.apparent_temperature_min, i),
+                windMax: at(d.wind_speed_10m_max, i), uvIndex: at(d.uv_index_max, i),
+                precipitation: at(d.precipitation_sum, i))
         }
         if let h = r.hourly {
             for (i, t) in h.time.enumerated() {
@@ -197,5 +225,16 @@ public enum TemperatureUnit: String, CaseIterable, Codable, Sendable {
     public func format(_ celsius: Double) -> String {
         let v = self == .celsius ? celsius : celsius * 9 / 5 + 32
         return "\(Int(v.rounded()))°"
+    }
+
+    /// Wind speed, given in km/h: miles per hour alongside Fahrenheit, km/h alongside Celsius.
+    public func wind(_ kmh: Double) -> String {
+        self == .celsius ? "\(Int(kmh.rounded())) km/h" : "\(Int((kmh / 1.609344).rounded())) mph"
+    }
+
+    /// Rain or melted snow, given in mm: inches alongside Fahrenheit, mm alongside Celsius.
+    public func amount(_ mm: Double) -> String {
+        if self == .celsius { return mm < 10 ? String(format: "%.1f mm", mm) : "\(Int(mm.rounded())) mm" }
+        return String(format: "%.2f in", mm / 25.4)
     }
 }

@@ -430,6 +430,7 @@ struct DayWeatherPanel: View {
                     HStack(spacing: 16) { Label(rise, systemImage: "sunrise.fill"); Label(set, systemImage: "sunset.fill") }
                         .font(.callout).foregroundStyle(.secondary)
                 }
+                details(w, store.unit)
                 let hours = store.hours(date)
                 if !hours.isEmpty {
                     Divider()
@@ -452,6 +453,28 @@ struct DayWeatherPanel: View {
             }
         } else {
             Text("No weather for this day").foregroundStyle(.secondary)
+        }
+    }
+
+    /// Feels-like, wind, UV and rainfall, for the days the service gives them.
+    @ViewBuilder private func details(_ w: DayWeather, _ unit: TemperatureUnit) -> some View {
+        let rows: [(String, String, String)] = [
+            w.feelsHigh.flatMap { hi in w.feelsLow.map { ("thermometer.medium", "Feels like", "\(unit.format(hi)) / \(unit.format($0))") } },
+            w.windMax.map { ("wind", "Wind up to", unit.wind($0)) },
+            w.uvIndex.map { ("sun.max", "UV index", "\(Int($0.rounded())) (\(DayWeather.uvLabel($0)))") },
+            w.precipitation.flatMap { $0 > 0 ? ("drop", w.source == .observed ? "Precipitation" : "Expected precipitation", unit.amount($0)) : nil },
+        ].compactMap { $0 }
+        if !rows.isEmpty {
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {
+                ForEach(rows, id: \.1) { row in
+                    GridRow {
+                        Image(systemName: row.0).foregroundStyle(.secondary).frame(width: 18)
+                        Text(row.1).foregroundStyle(.secondary)
+                        Text(row.2).monospacedDigit().gridColumnAlignment(.trailing)
+                    }
+                }
+            }
+            .font(.callout)
         }
     }
 

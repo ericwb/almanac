@@ -155,7 +155,8 @@ final class WeatherStore {
         }
         do {
             let data = try await fetch("https://api.open-meteo.com/v1/forecast", place, [
-                "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
+                "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,"
+                    + "apparent_temperature_max,apparent_temperature_min,wind_speed_10m_max,uv_index_max,precipitation_sum",
                 "hourly": "temperature_2m,weather_code,precipitation_probability,is_day",
                 "forecast_days": "16", "past_days": "92",
             ])

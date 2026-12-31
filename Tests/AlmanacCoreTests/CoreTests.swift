@@ -351,6 +351,35 @@ final class WeatherTests: XCTestCase {
         XCTAssertNil(c.typical(for: DayKey("2027-07-01")!))
     }
 
+    func testParsesTheFurtherDetailWhenItIsThere() throws {
+        let json = """
+        {"daily":{"time":["2026-12-30","2026-12-31"],"weather_code":[65,61],
+        "temperature_2m_max":[14.3,13.3],"temperature_2m_min":[10.1,8.3],
+        "apparent_temperature_max":[12.2,null],"apparent_temperature_min":[7.2,6.3],
+        "wind_speed_10m_max":[34.9,15.8],"uv_index_max":[0.95,6.4],"precipitation_sum":[26.2,0.0]}}
+        """
+        let p = try OpenMeteo.parse(Data(json.utf8), today: DayKey("2026-12-31")!)
+        let a = try XCTUnwrap(p.days[DayKey("2026-12-30")!]), b = try XCTUnwrap(p.days[DayKey("2026-12-31")!])
+        XCTAssertEqual(a.feelsHigh, 12.2); XCTAssertEqual(a.feelsLow, 7.2)
+        XCTAssertEqual(a.windMax, 34.9); XCTAssertEqual(a.uvIndex, 0.95); XCTAssertEqual(a.precipitation, 26.2)
+        XCTAssertNil(b.feelsHigh, "a null in the reply is no value, not a failure")
+        XCTAssertEqual(b.feelsLow, 6.3)
+        // A reply without these fields (the archive, or a cache from before) still parses.
+        let old = #"{"daily":{"time":["2020-02-29"],"weather_code":[75],"temperature_2m_max":[1],"temperature_2m_min":[-4]}}"#
+        let o = try XCTUnwrap(OpenMeteo.parse(Data(old.utf8), today: DayKey("2026-12-31")!).days[DayKey("2020-02-29")!])
+        XCTAssertNil(o.windMax); XCTAssertNil(o.uvIndex); XCTAssertNil(o.precipitation)
+    }
+
+    func testDetailFormatsFollowTheTemperatureUnit() {
+        XCTAssertEqual(TemperatureUnit.celsius.wind(34.9), "35 km/h")
+        XCTAssertEqual(TemperatureUnit.fahrenheit.wind(34.9), "22 mph")
+        XCTAssertEqual(TemperatureUnit.celsius.amount(3.04), "3.0 mm")
+        XCTAssertEqual(TemperatureUnit.celsius.amount(26.2), "26 mm")
+        XCTAssertEqual(TemperatureUnit.fahrenheit.amount(26.2), "1.03 in")
+        XCTAssertEqual([0.95, 2.4, 2.6, 5.4, 7, 9.8, 11].map(DayWeather.uvLabel),
+                       ["Low", "Low", "Moderate", "Moderate", "High", "Very high", "Extreme"])
+    }
+
     func testWeatherDetailLinks() {
         // Rounded to two decimals, with a point whatever the user's locale.
         XCTAssertEqual(WeatherSite.weatherChannel.url(latitude: 37.3229978, longitude: -122.0321823)?.absoluteString,
