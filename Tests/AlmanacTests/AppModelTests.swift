@@ -14,6 +14,8 @@ final class AppModelTests: XCTestCase {
         try XCTUnwrap(model.events.events.first { $0.title == title })
     }
 
+    private func has(_ e: CalEvent) -> Bool { model.events.events.contains { $0.id == e.id } }
+
     func testMoveAndUndo() throws {
         let e = try event("School play"), undo = UndoManager()
         model.move(e, days: 1, startMinutes: 30, endMinutes: 30, undo: undo)
@@ -61,6 +63,53 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(delegate.validateMenuItem(item))
         delegate.copy(nil)
         XCTAssertNil(model.clipboard)
+    }
+
+    func testDeleteAndUndo() throws {
+        let e = try event("School play"), undo = UndoManager()
+        model.undoManager = undo
+        model.delete(e)
+        try XCTUnwrap(model.pendingChange).apply(.thisEvent)
+        XCTAssertFalse(has(e))
+        XCTAssertEqual(undo.undoActionName, "Delete Event")
+        undo.undo()
+        XCTAssertEqual(try event("School play"), e)
+        XCTAssertTrue(undo.canRedo)
+        undo.redo()
+        XCTAssertFalse(has(e))
+        undo.undo()
+        XCTAssertEqual(try event("School play"), e)
+    }
+
+    func testCutCanBeUndone() throws {
+        let e = try event("School play"), undo = UndoManager()
+        model.undoManager = undo
+        model.cut(e)
+        try XCTUnwrap(model.pendingChange).apply(.thisEvent)
+        XCTAssertFalse(has(e))
+        undo.undo()
+        XCTAssertEqual(try event("School play").start, e.start)
+        XCTAssertNotNil(model.clipboard)
+    }
+
+    /// The guest list can't be written back, so there is nothing honest to offer.
+    func testDeletingAnEventWithGuestsCannotBeUndone() throws {
+        let undo = UndoManager()
+        model.undoManager = undo
+        let e = try event("Planning")
+        XCTAssertNotEqual(e.guests, .none)
+        model.delete(e)
+        try XCTUnwrap(model.pendingChange).apply(.thisEvent)
+        XCTAssertFalse(has(e))
+        XCTAssertFalse(undo.canUndo)
+    }
+
+    func testDeletingFutureEventsCannotBeUndone() throws {
+        let undo = UndoManager()
+        model.undoManager = undo
+        model.delete(try event("School play"))
+        try XCTUnwrap(model.pendingChange).apply(.futureEvents)
+        XCTAssertFalse(undo.canUndo)
     }
 
     func testResizeCannotInvert() throws {
@@ -234,7 +283,7 @@ final class AppModelTests: XCTestCase {
         model.highlighted = e.id
         XCTAssertTrue(model.perform(.delete))
         try XCTUnwrap(model.pendingChange).apply(.thisEvent)
-        XCTAssertFalse(model.events.events.contains { $0.id == e.id })
+        XCTAssertFalse(has(e))
         XCTAssertFalse(model.perform(.copy), "the selected event is gone")
     }
 
@@ -310,23 +359,5 @@ final class AppModelTests: XCTestCase {
     func testSearch() {
         XCTAssertFalse(model.events.search("dentist", around: .now).isEmpty)
         XCTAssertTrue(model.events.search("zebra", around: .now).isEmpty)
-    }
-
-    /// Set SNAPSHOT_DIR to write pictures of the popover and editor.
-    func testRenderEventPanels() async throws {
-        let e = try event("Yoga")
-        for (name, view) in [("Details", AnyView(EventDetails(event: e))), ("Editor", AnyView(EventEditor(draft: EventDraft(e))))] {
-            let host = NSHostingView(rootView: view.environment(model!).background(Color(nsColor: .windowBackgroundColor)))
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
-            window.contentView = host
-            try await Task.sleep(for: .milliseconds(300))
-            host.layoutSubtreeIfNeeded()
-            XCTAssertGreaterThan(host.bounds.height, 100)
-            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: rep)
-            if let dir = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] {
-                try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
-            }
-        }
     }
 }

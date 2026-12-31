@@ -323,12 +323,92 @@ final class EventStore {
         return ok
     }
 
-    func delete(_ event: CalEvent, span: EKSpan) {
+    /// Deleting one event can be undone, which puts back a copy of it. Two things
+    /// can't be: "all future events", and an event with guests, since EventKit
+    /// doesn't let an app write the guest list. One occurrence of a repeating event
+    /// comes back as an event of its own, no longer part of the series.
+    @discardableResult
+    func delete(_ event: CalEvent, span: EKSpan, undo: UndoManager? = nil) -> Bool {
+        let restorable = span == .thisEvent && event.guests == .none
+        let removed: Removed
         if let e = event.ek {
-            commit(e) { try ek.remove(e, span: span, commit: true) }
+            // Read before removing: the event can't be relied on afterwards.
+            removed = Removed(event: event, fields: restorable ? Removed.Fields(e) : nil)
+            guard commit(e, { try ek.remove(e, span: span, commit: true) }) else { return false }
         } else {
+            guard demoEvents.contains(where: { $0.id == event.id }) else { return false }
+            removed = Removed(event: event, fields: nil)
             demoEvents.removeAll { $0.id == event.id }
             fetch()
+        }
+        if restorable, let undo {
+            undo.registerUndo(withTarget: self) { [weak undo] store in
+                MainActor.assumeIsolated { store.restore(removed, undo: undo) }
+            }
+            undo.setActionName("Delete Event")
+        }
+        return true
+    }
+
+    /// A deleted event, and for one of EventKit's what it takes to make it again.
+    private struct Removed {
+        struct Fields {
+            let title: String?, location: String?, notes: String?, url: URL?
+            let start: Date, end: Date, isAllDay: Bool
+            let timeZone: TimeZone?, availability: EKEventAvailability
+            let calendar: EKCalendar?
+            let place: EKStructuredLocation?, alarms: [EKAlarm]
+
+            init(_ e: EKEvent) {
+                title = e.title; location = e.location; notes = e.notes; url = e.url
+                start = e.startDate; end = e.endDate; isAllDay = e.isAllDay
+                timeZone = e.timeZone; availability = e.availability
+                calendar = e.calendar
+                place = e.structuredLocation?.copy() as? EKStructuredLocation
+                alarms = (e.alarms ?? []).compactMap { $0.copy() as? EKAlarm }
+            }
+        }
+        let event: CalEvent
+        let fields: Fields?
+    }
+
+    /// Undoes a delete. Registers the delete again, which Redo then runs.
+    private func restore(_ r: Removed, undo: UndoManager?) {
+        let restored: CalEvent
+        if let f = r.fields {
+            let e = EKEvent(eventStore: ek)
+            e.title = f.title; e.notes = f.notes; e.url = f.url
+            e.isAllDay = f.isAllDay
+            e.startDate = f.start; e.endDate = f.end
+            if !f.isAllDay { e.timeZone = f.timeZone }
+            e.calendar = f.calendar
+            // The place carries the address and the map pin; the plain text is the fallback.
+            if let place = f.place { e.structuredLocation = place } else { e.location = f.location }
+            if !f.alarms.isEmpty { e.alarms = f.alarms.compactMap { $0.copy() as? EKAlarm } }
+            // Availability can't be set in every kind of calendar.
+            if e.calendar?.supportedEventAvailabilities.contains(Self.mask(f.availability)) == true { e.availability = f.availability }
+            guard commit(e, { try ek.save(e, span: .thisEvent, commit: true) }) else { return }
+            restored = Self.convert(e)
+        } else if isDemo {
+            demoEvents.append(r.event)
+            fetch()
+            restored = r.event
+        } else {
+            return
+        }
+        undo?.registerUndo(withTarget: self) { [weak undo] store in
+            MainActor.assumeIsolated { _ = store.delete(restored, span: .thisEvent, undo: undo) }
+        }
+        undo?.setActionName("Delete Event")
+    }
+
+    private static func mask(_ a: EKEventAvailability) -> EKCalendarEventAvailabilityMask {
+        switch a {
+        case .busy: .busy
+        case .free: .free
+        case .tentative: .tentative
+        case .unavailable: .unavailable
+        default: []
         }
     }
 
