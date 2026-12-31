@@ -189,6 +189,70 @@ final class SwipeTests: XCTestCase {
     }
 }
 
+final class PageSlideTests: XCTestCase {
+    private let width = 700.0
+
+    /// Feeds one gesture and returns everything it produced.
+    private func gesture(_ p: inout PageSlide, _ moves: [(Double, Double)]) -> [PageSlide.Outcome] {
+        var out = [p.feed(dx: 0, dy: 0, phase: .began, pageWidth: width)]
+        for m in moves { out.append(p.feed(dx: m.0, dy: m.1, phase: .changed, pageWidth: width)) }
+        out.append(p.feed(dx: 0, dy: 0, phase: .ended, pageWidth: width))
+        return out
+    }
+
+    private func slides(_ o: [PageSlide.Outcome]) -> [Double] {
+        o.compactMap { if case .slide(let v) = $0 { v } else { nil } }
+    }
+
+    func testPageFollowsTheFingers() {
+        var p = PageSlide()
+        let out = gesture(&p, Array(repeating: (-10, 0.5), count: 30))
+        let s = slides(out)
+        // Every event moves the page a little further, with no jumps.
+        XCTAssertEqual(s.count, 30)
+        XCTAssertEqual(s.first, -10)
+        XCTAssertEqual(s.last, -300)
+        XCTAssertTrue(zip(s, s.dropFirst()).allSatisfy { $1 - $0 == -10 })
+        XCTAssertEqual(out.last, .settle(page: 1))
+    }
+
+    func testFarEnoughOrFlickedTurnsThePageOtherwiseItGoesBack() {
+        var p = PageSlide()
+        // A slow drag that stops short, with the fingers still at the end.
+        XCTAssertEqual(gesture(&p, Array(repeating: (-10, 0), count: 10) + Array(repeating: (-0.5, 0), count: 12)).last, .settle(page: 0))
+        // Dragged past a third of the page, to the right: the previous page.
+        XCTAssertEqual(gesture(&p, Array(repeating: (10, 0), count: 30) + Array(repeating: (0.5, 0), count: 12)).last, .settle(page: -1))
+        // A short, quick flick.
+        XCTAssertEqual(gesture(&p, Array(repeating: (-25, 0), count: 4)).last, .settle(page: 1))
+        // Dragged out and brought most of the way back.
+        XCTAssertEqual(gesture(&p, Array(repeating: (-10, 0), count: 30) + Array(repeating: (10, 0), count: 25)).last, .settle(page: 0))
+    }
+
+    func testNeverMovesMoreThanOnePage() {
+        var p = PageSlide()
+        let out = gesture(&p, Array(repeating: (-80, 0), count: 30))
+        XCTAssertEqual(slides(out).min(), -width)
+        XCTAssertEqual(out.last, .settle(page: 1))
+    }
+
+    func testVerticalScrollingIsLeftAlone() {
+        var p = PageSlide()
+        // Mostly vertical, even if it drifts sideways later on.
+        let out = gesture(&p, Array(repeating: (1, -12), count: 10) + Array(repeating: (-20, -2), count: 20))
+        XCTAssertTrue(out.allSatisfy { $0 == .ignore })
+        // Its glide afterwards scrolls as normal.
+        XCTAssertEqual(p.feed(dx: 0, dy: -30, phase: .momentum, pageWidth: width), .ignore)
+    }
+
+    func testGlideAfterASidewaysSwipeIsSwallowed() {
+        var p = PageSlide()
+        _ = gesture(&p, Array(repeating: (-25, 0), count: 4))
+        XCTAssertEqual(p.feed(dx: -30, dy: -3, phase: .momentum, pageWidth: width), .consume)
+        // A device without gestures is not this type's business.
+        XCTAssertEqual(p.feed(dx: -30, dy: 0, phase: .none, pageWidth: width), .ignore)
+    }
+}
+
 final class WeatherTests: XCTestCase {
     func testParseSkipsNullsAndMarksSource() throws {
         let json = """

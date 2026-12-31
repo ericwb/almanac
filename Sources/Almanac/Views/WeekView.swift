@@ -12,10 +12,24 @@ struct WeekView: View {
     private let lane: CGFloat = 20
 
     @State private var newRange: (day: Int, from: Int, to: Int)?
+    /// How far a swipe has moved the day columns sideways, in points.
+    @State private var slide: CGFloat = 0
+    /// True from the start of a swipe until the columns have settled.
+    @State private var sliding = false
+    @State private var settling = false
+
+    /// The days drawn, each with its column number: the visible ones, plus a page either
+    /// side while a swipe is moving them, so there is something to slide into view.
+    private var strip: [(offset: Int, element: Date)] {
+        let cal = Calendar.current
+        let extra = sliding ? days.count : 0
+        return (-extra..<(days.count + extra)).map { ($0, cal.adding(days: $0, to: days[0])) }
+    }
 
     var body: some View {
         GeometryReader { geo in
             let col = max(1, (geo.size.width - Self.gutter) / CGFloat(days.count))
+            let page = col * CGFloat(days.count)
             VStack(spacing: 0) {
                 if showsHeader { header(col) }
                 allDay(col)
@@ -29,8 +43,32 @@ struct WeekView: View {
                         }
                 }
             }
-            // A two-finger swipe left or right turns the page, as the arrow buttons do.
-            .background(SwipeCatcher { model.step($0) })
+            // A two-finger swipe moves the days with the fingers and settles on a page.
+            .background(SwipeCatcher(pageWidth: page, onStep: { model.step($0) }, onSlide: { v in
+                guard !settling else { return }
+                sliding = true
+                slide = v
+            }, onSettle: { settle($0, page: page) }))
+        }
+    }
+
+    /// Finishes a swipe: glides to the chosen page, then makes it the current one.
+    private func settle(_ step: Int, page: CGFloat) {
+        guard !settling else { return }
+        settling = true
+        sliding = true
+        withAnimation(.easeOut(duration: 0.2)) { slide = CGFloat(-step) * page }
+        Task {
+            try? await Task.sleep(for: .milliseconds(220))
+            // Swap pages and drop the offset together, unanimated, so nothing appears to move.
+            var now = Transaction()
+            now.disablesAnimations = true
+            withTransaction(now) {
+                if step != 0 { model.step(step) }
+                slide = 0
+                sliding = false
+            }
+            settling = false
         }
     }
 
@@ -40,27 +78,35 @@ struct WeekView: View {
         let cal = Calendar.current
         return HStack(spacing: 0) {
             Color.clear.frame(width: Self.gutter, height: 1)
-            ForEach(days, id: \.self) { d in
-                let today = cal.isDate(d, inSameDayAs: model.now)
-                VStack(spacing: 4) {
-                    HStack(spacing: 4) {
-                        Text(d, format: .dateTime.weekday(.abbreviated)).foregroundStyle(today ? .primary : .secondary)
-                        Text("\(cal.component(.day, from: d))")
-                            .foregroundStyle(today ? .white : .primary)
-                            .fontWeight(today ? .semibold : .regular)
-                            .frame(minWidth: 26, minHeight: 26)
-                            .background { if today { Circle().fill(.red) } }
-                    }
-                    .font(.system(size: 16))
-                    WeatherBadge(date: d, large: true).frame(height: 18)
-                    precipitation(d)
-                }
-                .frame(width: col)
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) { model.go(to: d); model.mode = .day }
+            HStack(spacing: 0) {
+                ForEach(strip.map(\.element), id: \.self) { d in dayHeader(d, col) }
             }
+            .offset(x: slide + CGFloat(strip[0].offset) * col)
+            .frame(width: col * CGFloat(days.count), alignment: .leading)
+            .clipped()
         }
         .padding(.bottom, 6)
+    }
+
+    private func dayHeader(_ d: Date, _ col: CGFloat) -> some View {
+        let cal = Calendar.current
+        let today = cal.isDate(d, inSameDayAs: model.now)
+        return VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                Text(d, format: .dateTime.weekday(.abbreviated)).foregroundStyle(today ? .primary : .secondary)
+                Text("\(cal.component(.day, from: d))")
+                    .foregroundStyle(today ? .white : .primary)
+                    .fontWeight(today ? .semibold : .regular)
+                    .frame(minWidth: 26, minHeight: 26)
+                    .background { if today { Circle().fill(.red) } }
+            }
+            .font(.system(size: 16))
+            WeatherBadge(date: d, large: true).frame(height: 18)
+            precipitation(d)
+        }
+        .frame(width: col)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { model.go(to: d); model.mode = .day }
     }
 
     private func precipitation(_ d: Date) -> some View {
@@ -82,11 +128,13 @@ struct WeekView: View {
 
     private func allDay(_ col: CGFloat) -> some View {
         let cal = Calendar.current
-        let start = days[0], end = cal.adding(days: days.count, to: start)
+        let strip = strip
+        let lead = -strip[0].offset
+        let start = strip[0].element, end = cal.adding(days: strip.count, to: start)
         let events = model.events.visibleEvents.filter { $0.isBar && $0.start < end && $0.lastInstant >= start }
         let layout = LaneLayout.layout(events.map {
             .init(id: $0.id, first: cal.days(from: start, to: $0.start), last: cal.days(from: start, to: $0.lastInstant))
-        }, columns: days.count)
+        }, columns: strip.count)
         let byID = Dictionary(events.map { ($0.id, $0) }) { a, _ in a }
         let content = CGFloat(max(1, layout.lanes)) * lane + 6
 
@@ -94,24 +142,30 @@ struct WeekView: View {
             ZStack(alignment: .topLeading) {
                 Text("all-day").font(.system(size: 11)).foregroundStyle(.secondary)
                     .frame(width: Self.gutter - 8, height: lane, alignment: .trailing)
-                ForEach(Array(days.enumerated()), id: \.element) { i, d in
-                    Color.clear.contentShape(Rectangle())
-                        .frame(width: col, height: content)
-                        .overlay(alignment: .leading) { Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1) }
-                        .onTapGesture(count: 2) { model.newEvent(from: d, to: d, allDay: true) }
-                        .onTapGesture { model.highlighted = nil }
-                        .offset(x: Self.gutter + CGFloat(i) * col)
-                }
-                ForEach(layout.segments, id: \.id) { s in
-                    if let e = byID[s.id] {
-                        BarLabel(event: e)
-                            .padding(.leading, e.symbol == nil ? 6 : 3).padding(.trailing, 6)
-                            .frame(width: CGFloat(s.last - s.first + 1) * col - 5, height: lane - 2, alignment: .leading)
-                            .background(Color(nsColor: e.color).opacity(0.25), in: RoundedRectangle(cornerRadius: 4))
-                            .selectable(e, anchor: "\(e.id)|bar")
-                            .offset(x: Self.gutter + CGFloat(s.first) * col + 3, y: CGFloat(s.lane) * lane + 2)
+                // The part that slides, clipped so it never runs under the label.
+                ZStack(alignment: .topLeading) {
+                    ForEach(strip, id: \.element) { i, d in
+                        Color.clear.contentShape(Rectangle())
+                            .frame(width: col, height: content)
+                            .overlay(alignment: .leading) { Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1) }
+                            .onTapGesture(count: 2) { model.newEvent(from: d, to: d, allDay: true) }
+                            .onTapGesture { model.highlighted = nil }
+                            .offset(x: CGFloat(i) * col + slide)
+                    }
+                    ForEach(layout.segments, id: \.id) { s in
+                        if let e = byID[s.id] {
+                            BarLabel(event: e)
+                                .padding(.leading, e.symbol == nil ? 6 : 3).padding(.trailing, 6)
+                                .frame(width: CGFloat(s.last - s.first + 1) * col - 5, height: lane - 2, alignment: .leading)
+                                .background(Color(nsColor: e.color).opacity(0.25), in: RoundedRectangle(cornerRadius: 4))
+                                .selectable(e, anchor: "\(e.id)|bar")
+                                .offset(x: CGFloat(s.first - lead) * col + 3 + slide, y: CGFloat(s.lane) * lane + 2)
+                        }
                     }
                 }
+                .frame(width: col * CGFloat(days.count), height: content, alignment: .topLeading)
+                .clipped()
+                .offset(x: Self.gutter)
             }
             .frame(width: Self.gutter + col * CGFloat(days.count), height: content, alignment: .topLeading)
         }
@@ -138,32 +192,38 @@ struct WeekView: View {
                     .id(h)
                 }
             }
-            ForEach(Array(days.enumerated()), id: \.element) { i, d in
-                Rectangle().fill(cal.isDateInWeekend(d) && days.count > 1 ? Color.primary.opacity(0.035) : .clear)
-                    .overlay(alignment: .leading) { Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1) }
-                    .frame(width: col, height: height)
-                    .contentShape(Rectangle())
-                    .gesture(createGesture(day: i))
-                    .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { v in
-                        let m = min(snap(v.location.y, to: 30, down: true), 1380)
-                        create(day: i, from: m, to: m + 60)
-                    })
-                    .simultaneousGesture(TapGesture().onEnded { model.highlighted = nil })
-                    .contextMenu {
-                        Button("New Event") { model.newEvent(on: d) }
-                        Button("Paste") { model.paste(on: d) }.disabled(model.clipboard == nil)
-                    }
-                    .offset(x: Self.gutter + CGFloat(i) * col)
+            // The part that slides, clipped so it never runs under the hour labels.
+            ZStack(alignment: .topLeading) {
+                ForEach(strip, id: \.element) { i, d in
+                    Rectangle().fill(cal.isDateInWeekend(d) && days.count > 1 ? Color.primary.opacity(0.035) : .clear)
+                        .overlay(alignment: .leading) { Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1) }
+                        .frame(width: col, height: height)
+                        .contentShape(Rectangle())
+                        .gesture(createGesture(day: i))
+                        .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { v in
+                            let m = min(snap(v.location.y, to: 30, down: true), 1380)
+                            create(day: i, from: m, to: m + 60)
+                        })
+                        .simultaneousGesture(TapGesture().onEnded { model.highlighted = nil })
+                        .contextMenu {
+                            Button("New Event") { model.newEvent(on: d) }
+                            Button("Paste") { model.paste(on: d) }.disabled(model.clipboard == nil)
+                        }
+                        .offset(x: CGFloat(i) * col + slide)
+                }
+                ForEach(strip, id: \.element) { i, d in
+                    dayEvents(d, col).offset(x: CGFloat(i) * col + slide)
+                }
+                if let r = newRange {
+                    RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(0.3))
+                        .frame(width: col - 6, height: y(r.to - r.from))
+                        .offset(x: CGFloat(r.day) * col + 3 + slide, y: y(r.from))
+                        .allowsHitTesting(false)
+                }
             }
-            ForEach(Array(days.enumerated()), id: \.element) { i, d in
-                dayEvents(d, col).offset(x: Self.gutter + CGFloat(i) * col)
-            }
-            if let r = newRange {
-                RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(0.3))
-                    .frame(width: col - 6, height: y(r.to - r.from))
-                    .offset(x: Self.gutter + CGFloat(r.day) * col + 3, y: y(r.from))
-                    .allowsHitTesting(false)
-            }
+            .frame(width: col * CGFloat(days.count), height: height, alignment: .topLeading)
+            .clipped()
+            .offset(x: Self.gutter)
             nowLine(col)
         }
         .frame(width: Self.gutter + col * CGFloat(days.count), height: height, alignment: .topLeading)
@@ -194,7 +254,9 @@ struct WeekView: View {
 
     private func create(day: Int, from: Int, to: Int) {
         let cal = Calendar.current
-        model.newEvent(from: cal.date(onDay: days[day], minute: from), to: cal.date(onDay: days[day], minute: to))
+        // By column number, which can be outside the visible days while a swipe is under way.
+        let d = cal.adding(days: day, to: days[0])
+        model.newEvent(from: cal.date(onDay: d, minute: from), to: cal.date(onDay: d, minute: to))
     }
 
     private func dayEvents(_ day: Date, _ col: CGFloat) -> some View {
@@ -227,8 +289,12 @@ struct WeekView: View {
                     .font(.system(size: 10, weight: .semibold)).foregroundStyle(.red).lineLimit(1)
                     .frame(width: Self.gutter - 6, alignment: .trailing).offset(y: top - 6)
                 Rectangle().fill(.red.opacity(0.3)).frame(width: col * CGFloat(days.count), height: 1).offset(x: Self.gutter, y: top)
-                Rectangle().fill(.red).frame(width: col, height: 2).offset(x: Self.gutter + CGFloat(i) * col, y: top - 0.5)
-                Circle().fill(.red).frame(width: 8, height: 8).offset(x: Self.gutter + CGFloat(i) * col - 4, y: top - 3.5)
+                // Today's marker moves with its column, and is left out while it would cross the hour labels.
+                let x = Self.gutter + CGFloat(i) * col + slide
+                if x >= Self.gutter - 1, x <= Self.gutter + col * CGFloat(days.count - 1) + 1 {
+                    Rectangle().fill(.red).frame(width: col, height: 2).offset(x: x, y: top - 0.5)
+                    Circle().fill(.red).frame(width: 8, height: 8).offset(x: x - 4, y: top - 3.5)
+                }
             }
             .allowsHitTesting(false)
         }
@@ -395,16 +461,25 @@ struct DayWeatherPanel: View {
     }
 }
 
-/// Watches two-finger sideways swipes over its area and reports each as one step,
-/// 1 for forward and -1 for back. The events still reach the views underneath, so
-/// vertical scrolling is unaffected.
+/// Watches two-finger sideways swipes over its area. A trackpad swipe is reported as it
+/// moves (`onSlide`, in points) and when the fingers lift (`onSettle`: 1 for the next
+/// page, -1 for the previous, 0 to stay). A device without gestures, such as a tilting
+/// mouse wheel, just reports a step (`onStep`). Everything else, vertical scrolling
+/// included, still reaches the views underneath.
 struct SwipeCatcher: NSViewRepresentable {
+    let pageWidth: CGFloat
     let onStep: (Int) -> Void
+    let onSlide: (CGFloat) -> Void
+    let onSettle: (Int) -> Void
 
     final class Catcher: NSView {
+        var pageWidth: CGFloat = 1
         var onStep: ((Int) -> Void)?
+        var onSlide: ((CGFloat) -> Void)?
+        var onSettle: ((Int) -> Void)?
         private var monitor: Any?
-        private var tracker = SwipeTracker()
+        private var wheel = SwipeTracker()
+        private var pages = PageSlide()
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -419,17 +494,28 @@ struct SwipeCatcher: NSViewRepresentable {
                     : e.phase.contains(.began) || e.phase.contains(.mayBegin) ? .began
                     : e.phase.contains(.ended) || e.phase.contains(.cancelled) ? .ended
                     : e.phase.contains(.changed) ? .changed : .none
-                // A mouse wheel reports lines rather than points.
-                let scale: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 20
-                let step = self.tracker.feed(dx: e.scrollingDeltaX * scale, dy: e.scrollingDeltaY * scale,
-                                             phase: phase, time: e.timestamp)
-                if step != 0 { self.onStep?(step) }
-                return e
+                if phase == .none {
+                    // A mouse wheel reports lines rather than points.
+                    let scale: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 20
+                    let step = self.wheel.feed(dx: e.scrollingDeltaX * scale, dy: e.scrollingDeltaY * scale,
+                                               phase: phase, time: e.timestamp)
+                    if step != 0 { self.onStep?(step) }
+                    return e
+                }
+                switch self.pages.feed(dx: e.scrollingDeltaX, dy: e.scrollingDeltaY, phase: phase, pageWidth: self.pageWidth) {
+                case .ignore: return e
+                case .consume: return nil
+                case .slide(let v): self.onSlide?(v); return nil
+                case .settle(let page): self.onSettle?(page); return nil
+                }
             }
         }
     }
 
     func makeNSView(context: Context) -> Catcher { Catcher() }
-    func updateNSView(_ v: Catcher, context: Context) { v.onStep = onStep }
+    func updateNSView(_ v: Catcher, context: Context) {
+        v.pageWidth = pageWidth
+        v.onStep = onStep; v.onSlide = onSlide; v.onSettle = onSettle
+    }
     static func dismantleNSView(_ v: Catcher, coordinator: ()) { v.removeFromSuperview() }
 }
