@@ -272,22 +272,4 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.events.search("dentist", around: .now).isEmpty)
         XCTAssertTrue(model.events.search("zebra", around: .now).isEmpty)
     }
-
-    /// Set SNAPSHOT_DIR to write pictures of the popover and editor.
-    func testRenderEventPanels() async throws {
-        let e = try event("Yoga")
-        for (name, view) in [("Details", AnyView(EventDetails(event: e))), ("Editor", AnyView(EventEditor(draft: EventDraft(e))))] {
-            let host = NSHostingView(rootView: view.environment(model!).background(Color(nsColor: .windowBackgroundColor)))
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
-            window.contentView = host
-            try await Task.sleep(for: .milliseconds(300))
-            host.layoutSubtreeIfNeeded()
-            XCTAssertGreaterThan(host.bounds.height, 100)
-            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: rep)
-            if let dir = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] {
-                try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
-            }
-        }
-    }
 }
