@@ -51,19 +51,20 @@ public struct SwipeTracker {
     }
 }
 
-/// Follows a two-finger swipe so a page of days can move with the fingers and then
-/// settle: on the next or previous page if the swipe went far enough or was a flick,
-/// otherwise back where it started.
+/// Follows a two-finger swipe so a row of days can move with the fingers and then
+/// settle on a whole number of steps. A step is one day's width in the Week view (so a
+/// swipe can come to rest on any day) and the full width in the Day view.
 public struct PageSlide {
     public enum Outcome: Equatable, Sendable {
         /// Not a sideways swipe: leave the event for whatever else wants it.
         case ignore
         /// Part of a sideways swipe with nothing new to show.
         case consume
-        /// Show the pages moved this many points (negative is towards the next page).
+        /// Show the days moved this many points (negative is towards later days).
         case slide(Double)
-        /// The fingers lifted: finish on the next page (1), the previous one (-1) or this one (0).
-        case settle(page: Int)
+        /// The fingers lifted: come to rest this many steps on (positive is later, 0 is back
+        /// where it started).
+        case settle(steps: Int)
     }
 
     private enum Axis { case undecided, sideways, vertical }
@@ -76,7 +77,8 @@ public struct PageSlide {
 
     public init() {}
 
-    public mutating func feed(dx: Double, dy: Double, phase: SwipeTracker.Phase, pageWidth: Double) -> Outcome {
+    /// `unit` is the width of one step and `limit` the furthest one swipe may move, both in points.
+    public mutating func feed(dx: Double, dy: Double, phase: SwipeTracker.Phase, unit: Double, limit: Double) -> Outcome {
         switch phase {
         case .none:
             return .ignore
@@ -87,21 +89,30 @@ public struct PageSlide {
             axis = .undecided
             x = 0; y = 0; offset = 0; speed = 0
             swallowMomentum = false
-            return move(dx, dy, pageWidth)
+            return move(dx, dy, limit)
         case .changed:
-            return move(dx, dy, pageWidth)
+            return move(dx, dy, limit)
         case .ended:
             guard axis == .sideways else { axis = .undecided; return .ignore }
             axis = .undecided
             swallowMomentum = true
-            let flick = abs(speed) >= 4 && (speed < 0) == (offset < 0)
-            let far = abs(offset) >= pageWidth * 0.35
-            guard offset != 0, flick || far else { return .settle(page: 0) }
-            return .settle(page: offset < 0 ? 1 : -1)
+            guard unit > 0 else { return .settle(steps: 0) }
+            // A swipe still moving when the fingers lift carries on a little.
+            let projected = offset + speed * 10
+            // A step counts once it is a good third of the way across.
+            var steps = Int((abs(projected) / unit + 0.65).rounded(.down))
+            var later = projected < 0
+            // A quick flick always moves at least one step, however wide a step is.
+            if steps == 0, abs(speed) >= 4, offset != 0, (speed < 0) == (offset < 0) {
+                steps = 1
+                later = offset < 0
+            }
+            steps = min(steps, max(1, Int((limit / unit).rounded())))
+            return .settle(steps: later ? steps : -steps)
         }
     }
 
-    private mutating func move(_ dx: Double, _ dy: Double, _ pageWidth: Double) -> Outcome {
+    private mutating func move(_ dx: Double, _ dy: Double, _ limit: Double) -> Outcome {
         switch axis {
         case .vertical:
             return .ignore
@@ -109,19 +120,18 @@ public struct PageSlide {
             x += dx; y += dy
             if abs(x) >= 6, abs(x) > 1.5 * abs(y) {
                 axis = .sideways
-                offset = clamp(x, pageWidth)
+                offset = clamp(x, limit)
                 speed = dx
                 return .slide(offset)
             }
             if abs(y) >= 6 { axis = .vertical }
             return .ignore
         case .sideways:
-            offset = clamp(offset + dx, pageWidth)
+            offset = clamp(offset + dx, limit)
             speed = 0.6 * speed + 0.4 * dx
             return .slide(offset)
         }
     }
 
-    /// Never more than one page either way.
-    private func clamp(_ v: Double, _ pageWidth: Double) -> Double { min(max(v, -pageWidth), pageWidth) }
+    private func clamp(_ v: Double, _ limit: Double) -> Double { min(max(v, -limit), limit) }
 }

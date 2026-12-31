@@ -16,7 +16,7 @@ struct ContentView: View {
                     HeaderView()
                     switch model.mode {
                     case .day: DayView()
-                    case .week: WeekView(days: Calendar.current.week(startingAt: Calendar.current.startOfWeek(for: model.date)))
+                    case .week: WeekView(days: Calendar.current.week(startingAt: model.weekStart))
                     case .month: MonthView()
                     case .year: YearView()
                     }
@@ -104,7 +104,7 @@ struct HeaderView: View {
     }
 
     private var title: Text {
-        let d = model.mode == .week ? Calendar.current.adding(days: 3, to: Calendar.current.startOfWeek(for: model.date)) : model.date
+        let d = model.mode == .week ? Calendar.current.adding(days: 3, to: model.weekStart) : model.date
         let year = Text(d, format: .dateTime.year())
         switch model.mode {
         case .year: return year.bold()

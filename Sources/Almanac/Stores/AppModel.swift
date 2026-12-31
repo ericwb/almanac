@@ -24,6 +24,9 @@ final class AppModel {
     private(set) var date: Date
     /// First week row shown in the month view; scrolling moves it a week at a time.
     private(set) var topWeek: Date
+    /// First day shown in the week view. Usually the start of the selected day's week,
+    /// but swiping moves it a day at a time, so it can be any day.
+    private(set) var weekStart: Date
     private(set) var now = Date.now
 
     /// Anchor of the open event popover: event id plus where it was clicked.
@@ -59,6 +62,7 @@ final class AppModel {
         let today = Calendar.current.startOfDay(for: .now)
         date = today
         topWeek = Self.topWeek(for: today)
+        weekStart = Calendar.current.startOfWeek(for: today)
         loadEvents()
     }
 
@@ -101,6 +105,7 @@ final class AppModel {
     func go(to d: Date) {
         date = Calendar.current.startOfDay(for: d)
         topWeek = Self.topWeek(for: date)
+        weekStart = Calendar.current.startOfWeek(for: date)
         dateChanged()
     }
 
@@ -110,10 +115,28 @@ final class AppModel {
         highlighted = nil
         switch mode {
         case .day: go(to: cal.adding(days: n, to: date))
-        case .week: go(to: cal.adding(days: 7 * n, to: date))
+        case .week: scrollWeek(days: 7 * n)
         case .month: go(to: cal.date(byAdding: .month, value: n, to: cal.startOfMonth(for: date))!)
         case .year: go(to: cal.date(byAdding: .year, value: n, to: date)!)
         }
+    }
+
+    /// Moves the week view by days, keeping the selected day in the same column. The
+    /// seven days shown need not be a calendar week afterwards; Today lines them up again.
+    func scrollWeek(days n: Int) {
+        guard n != 0 else { return }
+        let cal = Calendar.current
+        selection = nil
+        highlighted = nil
+        weekStart = cal.adding(days: n, to: weekStart)
+        date = cal.adding(days: n, to: date)
+        topWeek = Self.topWeek(for: date)
+        dateChanged()
+    }
+
+    /// A sideways swipe over the hour grid: by days in the Week view, as in Calendar.
+    func swipe(days n: Int) {
+        if mode == .week { scrollWeek(days: n) } else { step(n) }
     }
 
     func scrollMonth(weeks: Int) {
@@ -123,6 +146,7 @@ final class AppModel {
         let middle = cal.adding(days: 17, to: topWeek)
         if !cal.isDate(middle, equalTo: date, toGranularity: .month) {
             date = cal.startOfMonth(for: middle)
+            weekStart = cal.startOfWeek(for: date)
             dateChanged()
         }
     }

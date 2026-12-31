@@ -74,6 +74,37 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(cal.component(.day, from: model.date), 1)
     }
 
+    func testWeekViewScrollsByDays() {
+        model.mode = .week
+        model.go(to: .now)
+        let start = cal.startOfWeek(for: .now), day = model.date
+        XCTAssertEqual(model.weekStart, start, "Today lines the week up")
+
+        // A swipe moves by days: the seven days shown need not be a calendar week.
+        model.swipe(days: 2)
+        XCTAssertEqual(model.weekStart, cal.adding(days: 2, to: start))
+        XCTAssertEqual(model.date, cal.adding(days: 2, to: day), "the selected day keeps its column")
+        model.swipe(days: -3)
+        XCTAssertEqual(model.weekStart, cal.adding(days: -1, to: start))
+
+        // The arrows move a week from wherever that is.
+        model.step(1)
+        XCTAssertEqual(model.weekStart, cal.adding(days: 6, to: start))
+        XCTAssertEqual(model.date, cal.adding(days: 6, to: day))
+        model.step(-1)
+        XCTAssertEqual(model.weekStart, cal.adding(days: -1, to: start))
+
+        // Going to a day lines the week up again.
+        model.go(to: .now)
+        XCTAssertEqual(model.weekStart, start)
+
+        // In the Day view a swipe is a day, and the week follows the day.
+        model.mode = .day
+        model.swipe(days: 1)
+        XCTAssertEqual(model.date, cal.adding(days: 1, to: day))
+        XCTAssertEqual(model.weekStart, cal.startOfWeek(for: model.date))
+    }
+
     func testHighlightIsDroppedWhenItsEventLeavesView() throws {
         let e = try event("School play")
         model.highlighted = e.id
