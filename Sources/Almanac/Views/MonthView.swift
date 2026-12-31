@@ -126,7 +126,10 @@ private struct MonthWeek: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { model.newEvent(on: day) }
         .onTapGesture { model.highlighted = nil }
-        .contextMenu { Button("New Event") { model.newEvent(on: day) } }
+        .contextMenu {
+            Button("New Event") { model.newEvent(on: day) }
+            Button("Paste") { model.paste(on: day) }.disabled(model.clipboard == nil)
+        }
     }
 }
 

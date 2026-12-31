@@ -149,6 +149,10 @@ struct WeekView: View {
                         create(day: i, from: m, to: m + 60)
                     })
                     .simultaneousGesture(TapGesture().onEnded { model.highlighted = nil })
+                    .contextMenu {
+                        Button("New Event") { model.newEvent(on: d) }
+                        Button("Paste") { model.paste(on: d) }.disabled(model.clipboard == nil)
+                    }
                     .offset(x: Self.gutter + CGFloat(i) * col)
             }
             ForEach(Array(days.enumerated()), id: \.element) { i, d in

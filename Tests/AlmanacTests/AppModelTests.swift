@@ -88,6 +88,53 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.highlighted, "deleting it")
     }
 
+    func testEventMenuActions() throws {
+        let e = try event("School play")
+        func plays() -> [CalEvent] { model.events.events.filter { $0.title == "School play" } }
+        XCTAssertEqual(plays().count, 1)
+
+        // Duplicate: a second event at the same time, with its own identity.
+        model.duplicate(e)
+        XCTAssertEqual(plays().count, 2)
+        XCTAssertEqual(Set(plays().map(\.id)).count, 2)
+        XCTAssertEqual(Set(plays().map(\.start)), [e.start])
+
+        // Move to another calendar: the same event, in the new calendar.
+        model.move(e, toCalendar: "work")
+        XCTAssertEqual(plays().first { $0.id == e.id }?.calendarID, "work")
+        model.move(e, toCalendar: "holidays")
+        XCTAssertEqual(plays().first { $0.id == e.id }?.calendarID, "work", "read-only calendars are not a destination")
+
+        // Copy and paste: a new event two days on, same time of day and length.
+        XCTAssertNil(model.clipboard)
+        model.copy(e)
+        let day = cal.adding(days: 2, to: e.start)
+        model.paste(on: cal.startOfDay(for: day))
+        let pasted = try XCTUnwrap(plays().first { cal.isDate($0.start, inSameDayAs: day) })
+        XCTAssertEqual(pasted.start, cal.shift(e.start, days: 2, minutes: 0))
+        XCTAssertEqual(pasted.end.timeIntervalSince(pasted.start), e.end.timeIntervalSince(e.start))
+        XCTAssertEqual(plays().count, 3)
+
+        // Cut: on the clipboard, and gone once the delete is confirmed.
+        let lunch = try event("Lunch")
+        model.cut(lunch)
+        XCTAssertEqual(model.clipboard?.title, "Lunch")
+        try XCTUnwrap(model.pendingChange).apply(.thisEvent)
+        XCTAssertFalse(model.events.events.contains { $0.id == lunch.id })
+    }
+
+    func testCopyFromReadOnlyCalendarPastesIntoAWritableOne() throws {
+        let holiday = try XCTUnwrap(model.events.events.first { !$0.editable })
+        model.cut(holiday)
+        XCTAssertNil(model.clipboard, "read-only events can't be cut")
+        model.copy(holiday)
+        model.paste(on: holiday.start)
+        let copy = try XCTUnwrap(model.events.events.first { $0.title == holiday.title && $0.id != holiday.id })
+        XCTAssertTrue(copy.editable)
+        XCTAssertEqual(copy.isAllDay, holiday.isAllDay)
+        XCTAssertEqual(cal.startOfDay(for: copy.start), cal.startOfDay(for: holiday.start))
+    }
+
     func testChangesToEventsWithGuestsNeedConfirming() throws {
         let mine = try event("Planning")
         model.move(mine, days: 1, startMinutes: 0, endMinutes: 0, undo: nil)
